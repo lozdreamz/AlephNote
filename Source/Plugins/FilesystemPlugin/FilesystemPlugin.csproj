@@ -40,6 +40,10 @@
 			<ExcludeAssets>runtime</ExcludeAssets>
 		</PackageReference>
 
+		<PackageReference Include="YamlDotNet" Version="16.3.0">
+			<ExcludeAssets>runtime</ExcludeAssets>
+		</PackageReference>
+
 		<PackageReference Include="System.Xml.XDocument" Version="4.3.0">
 			<ExcludeAssets>runtime</ExcludeAssets>
 		</PackageReference>

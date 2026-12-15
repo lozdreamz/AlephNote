@@ -1,11 +1,10 @@
 ﻿using AlephNote.PluginInterface;
 using AlephNote.PluginInterface.Impl;
+using AlephNote.PluginInterface.Util;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using AlephNote.PluginInterface.Util;
-using MSHC.Util.Helper;
 
 namespace AlephNote.Plugins.Filesystem
 {
@@ -13,8 +12,9 @@ namespace AlephNote.Plugins.Filesystem
 	{
 		private readonly FilesystemConfig _config;
 		private readonly AlephLogger _logger;
-
-		private List<string> _syncScan = null; 
+		private readonly Dictionary<Guid, string> _paths = new Dictionary<Guid, string>();
+		private readonly HashSet<Guid> _pendingDeletions = new HashSet<Guid>();
+		private string _root;
 
 		public FilesystemConnection(AlephLogger log, FilesystemConfig config)
 		{
@@ -24,260 +24,349 @@ namespace AlephNote.Plugins.Filesystem
 
 		public override void StartSync(IRemoteStorageSyncPersistance data, List<INote> localnotes, List<INote> localdeletednotes)
 		{
-			_syncScan = FileSystemUtil
-				.EnumerateFilesDeep(_config.Folder, _config.SearchDepth)
-				.Where(p => (Path.GetExtension(p) ?? "").ToLower() == "." + _config.Extension.ToLower())
-				.ToList();
+			if (string.IsNullOrWhiteSpace(_config.Folder))
+				throw new IOException("Select a folder for the Filesystem account.");
+			if (_config.SearchDepth < FilesystemPlugin.MIN_SEARCH_DEPTH || _config.SearchDepth > FilesystemPlugin.MAX_SEARCH_DEPTH)
+				throw new IOException("The Filesystem account has an invalid search depth.");
 
-			_logger.Debug(FilesystemPlugin.Name, string.Format("Found {0} note files in directory scan", _syncScan.Count));
+			_root = Path.GetFullPath(_config.Folder);
+			if (_root.Length > Path.GetPathRoot(_root).Length)
+				_root = _root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+			var ids = new HashSet<Guid>();
+			foreach (var note in localnotes.Concat(localdeletednotes).Cast<FilesystemNote>())
+			{
+				if (note.ID == Guid.Empty || !ids.Add(note.ID))
+					throw new IOException($"Invalid or duplicate local Filesystem note GUID '{note.ID}'.");
+
+				if (!string.IsNullOrEmpty(note.PathRemote))
+				{
+					var path = GetPathInRoot(note.PathRemote);
+					if (!TryGetNoteId(path, out var fileId) || fileId != note.ID)
+						throw new IOException($"The saved path '{path}' is not a Markdown file for note '{note.ID}'. Use a new Filesystem account or explicitly import legacy notes.");
+
+					CheckDirectoryChain(Path.GetDirectoryName(path), true);
+				}
+			}
+
+			_paths.Clear();
+			_pendingDeletions.Clear();
+			_pendingDeletions.UnionWith(localdeletednotes.Cast<FilesystemNote>().Select(n => n.ID));
+			CheckDirectoryChain(_root);
+			ScanFolder(_root, _config.SearchDepth);
+			_logger.Debug(FilesystemPlugin.Name, $"Found {_paths.Count} Markdown notes in directory scan");
 		}
 
 		public override void FinishSync(out bool immediateResync)
 		{
-			_syncScan = null;
+			_paths.Clear();
+			_pendingDeletions.Clear();
 			immediateResync = false;
 		}
 
 		public override bool NeedsUpload(INote inote)
 		{
 			var note = (FilesystemNote)inote;
-
-			if (note.IsConflictNote) return false;
-			//if (string.IsNullOrWhiteSpace(note.Title)) return false;
-
-			if (!note.IsRemoteSaved) return true;
-			if (string.IsNullOrWhiteSpace(note.PathRemote)) return true;
-			if (!File.Exists(note.PathRemote)) return false;
-
-			return false;
+			return !note.IsConflictNote && (!note.IsRemoteSaved || string.IsNullOrEmpty(note.PathRemote));
 		}
 
 		public override bool NeedsDownload(INote inote)
 		{
 			var note = (FilesystemNote)inote;
+			if (note.IsConflictNote || NeedsUpload(note)) return false;
+			if (!_paths.TryGetValue(note.ID, out var path)) return true;
 
-			if (note.IsConflictNote) return false;
-			if (string.IsNullOrWhiteSpace(note.Title)) return false;
-
-			if (!note.IsRemoteSaved) return false;
-
-			if (string.IsNullOrWhiteSpace(note.PathRemote)) return false;
-			if (!File.Exists(note.PathRemote)) return true;
-
-			var remote = ReadNoteFromPath(note.PathRemote);
-
-			return remote.IsLocked != note.IsLocked || remote.ModificationDate > note.ModificationDate;
+			var remote = ReadNote(path, note.ID);
+			return remote.RemoteRevision != note.RemoteRevision || !PathsEqual(path, note.PathRemote);
 		}
 
 		public override RemoteUploadResult UploadNoteToRemote(ref INote inote, out INote conflict, out bool keepNoteRemoteDirtyWithConflict, ConflictResolutionStrategy strategy)
 		{
-			FilesystemNote note = (FilesystemNote)inote;
+			var note = (FilesystemNote)inote;
+			var isBound = !string.IsNullOrEmpty(note.PathRemote);
+			conflict = null;
 			keepNoteRemoteDirtyWithConflict = false;
 
-			var path = note.GetPath(_config);
-
-			if (File.Exists(note.PathRemote) && path != note.PathRemote && !File.Exists(path))
+			if (!_paths.TryGetValue(note.ID, out var existingPath))
 			{
-				_logger.Debug(FilesystemPlugin.Name, "Upload note to changed remote path"); // path changed and new path does not exist
+				if (isBound)
+					throw new IOException($"The saved file for note '{note.ID}' disappeared. The local changes were kept.");
 
-				WriteNoteToPath(note, path);
-				conflict = null;
-				ANFileSystemUtil.DeleteFileAndFolderIfEmpty(FilesystemPlugin.Name, _logger, _config.Folder, note.PathRemote);
-				note.PathRemote = path;
+				Publish(note, GetDestination(note), null);
 				return RemoteUploadResult.Uploaded;
 			}
-			else if (File.Exists(note.PathRemote) && path != note.PathRemote && File.Exists(path))
+
+			var remote = ReadNote(existingPath, note.ID);
+			var folderChanged = !isBound || !note.Path.EqualsWithCase(note.RemoteFolder);
+			var destination = folderChanged ? GetDestination(note) : existingPath;
+			var samePath = PathsEqual(existingPath, destination);
+			var sameContent = note.Title == remote.Title && note.Text == remote.Text && note.IsLocked == remote.IsLocked;
+
+			if (samePath && sameContent)
 			{
-				_logger.Debug(FilesystemPlugin.Name, "Upload note to changed remote path"); // path changed and new path does exist
+				AcceptRemoteLocation(note, remote);
+				note.PathRemote = remote.PathRemote;
+				note.RemoteRevision = remote.RemoteRevision;
+				note.RemoteFolder = note.Path;
+				note.SetModificationDate(remote.ModificationDate);
+				return RemoteUploadResult.UpToDate;
+			}
 
-				var conf = ReadNoteFromPath(note.PathRemote);
-				if (conf.ModificationDate > note.ModificationDate)
+			if (!isBound || string.IsNullOrEmpty(note.RemoteRevision))
+				throw new IOException($"A Markdown file with GUID '{note.ID}' already exists at '{existingPath}'. Local changes were kept.");
+
+			// A folder that differs only in case can resolve to the original file on Windows.
+			if (samePath) destination = existingPath;
+
+			if (remote.RemoteRevision != note.RemoteRevision)
+			{
+				switch (strategy)
 				{
-					if (strategy == ConflictResolutionStrategy.UseClientCreateConflictFile || strategy == ConflictResolutionStrategy.UseClientVersion)
-					{
-						var oldPath = note.PathRemote;
-
-						conflict = conf;
-						WriteNoteToPath(note, path);
-						ANFileSystemUtil.DeleteFileAndFolderIfEmpty(FilesystemPlugin.Name, _logger, _config.Folder, oldPath);
-						note.PathRemote = path;
+					case ConflictResolutionStrategy.UseClientVersion:
+					case ConflictResolutionStrategy.UseClientCreateConflictFile:
+						conflict = remote;
+						AcceptRemoteLocation(note, remote);
+						Publish(note, destination, remote);
 						return RemoteUploadResult.Conflict;
-					}
-					else if (strategy == ConflictResolutionStrategy.UseServerCreateConflictFile || strategy == ConflictResolutionStrategy.UseServerVersion)
-					{
+
+					case ConflictResolutionStrategy.UseServerVersion:
+					case ConflictResolutionStrategy.UseServerCreateConflictFile:
 						conflict = note;
-						((FilesystemNote)conflict).PathRemote = path;
-
-						inote = conf;
-						note = (FilesystemNote)inote;
-						note.PathRemote = path;
-
+						inote = remote;
 						return RemoteUploadResult.Conflict;
-					}
-					else if (strategy == ConflictResolutionStrategy.ManualMerge)
-					{
-						conflict = conf;
 
-						WriteNoteToPath(note, path);
-						ANFileSystemUtil.DeleteFileAndFolderIfEmpty(FilesystemPlugin.Name, _logger, _config.Folder, note.PathRemote);
-						note.PathRemote = path;
-
+					case ConflictResolutionStrategy.ManualMerge:
+						conflict = remote;
+						note.PathRemote = remote.PathRemote;
+						note.RemoteRevision = remote.RemoteRevision;
 						return RemoteUploadResult.Conflict;
-					}
-					else
-                    {
-						throw new Exception("Unknown ConflictResolutionStrategy");
-                    }
-				}
-				else
-				{
-					WriteNoteToPath(note, path);
-					conflict = null;
-					ANFileSystemUtil.DeleteFileAndFolderIfEmpty(FilesystemPlugin.Name, _logger, _config.Folder, note.PathRemote);
-					note.PathRemote = path;
-					return RemoteUploadResult.Uploaded;
+
+					default:
+						throw new ArgumentOutOfRangeException(nameof(strategy));
 				}
 			}
-			else if (File.Exists(path)) // normal update
-			{
-				var conf = ReadNoteFromPath(path);
-				if (conf.ModificationDate > note.ModificationDate)
-				{
-					if (strategy == ConflictResolutionStrategy.UseClientCreateConflictFile || strategy == ConflictResolutionStrategy.UseClientVersion)
-					{
-						conflict = conf;
-						WriteNoteToPath(note, path);
-						if (note.PathRemote != "") ANFileSystemUtil.DeleteFileAndFolderIfEmpty(FilesystemPlugin.Name, _logger, _config.Folder, note.PathRemote);
-						note.PathRemote = path;
-						return RemoteUploadResult.Conflict;
-					}
-					else if (strategy == ConflictResolutionStrategy.UseServerCreateConflictFile || strategy == ConflictResolutionStrategy.UseServerVersion)
-					{
-						conflict = note;
 
-						inote = conf;
-						note = (FilesystemNote)inote;
-						note.PathRemote = path;
-
-						return RemoteUploadResult.Conflict;
-					}
-					else if (strategy == ConflictResolutionStrategy.ManualMerge)
-					{
-						conflict = conf;
-						note.PathRemote = path;
-						return RemoteUploadResult.Conflict;
-					}
-					else
-					{
-						throw new Exception("Unknown ConflictResolutionStrategy");
-					}
-				}
-				else
-				{
-					WriteNoteToPath(note, path);
-					conflict = null;
-					note.PathRemote = path;
-					return RemoteUploadResult.Uploaded;
-				}
-			}
-			else // new file
-			{
-				WriteNoteToPath(note, path);
-				conflict = null;
-				note.PathRemote = path;
-				return RemoteUploadResult.Uploaded;
-			}
+			AcceptRemoteLocation(note, remote);
+			Publish(note, destination, remote);
+			return RemoteUploadResult.Uploaded;
 		}
 
 		public override RemoteDownloadResult UpdateNoteFromRemote(INote inote)
 		{
-			FilesystemNote note = (FilesystemNote) inote;
-
-			var path = note.GetPath(_config);
-			var fi = new FileInfo(path);
-
-			if (!fi.Exists) return RemoteDownloadResult.DeletedOnRemote;
-
-			using(note.SuppressDirtyChanges())
+			var note = (FilesystemNote)inote;
+			if (!_paths.TryGetValue(note.ID, out var path))
 			{
-				note.Title = Path.GetFileNameWithoutExtension(path);
-				note.Text = File.ReadAllText(path, _config.Encoding);
-				note.PathRemote = path;
-				note.SetModificationDate(fi.LastWriteTime);
-				note.IsLocked = fi.IsReadOnly;
+				CheckStillMissing(note);
+				return RemoteDownloadResult.DeletedOnRemote;
 			}
 
+			var remote = ReadNote(path, note.ID);
+			if (remote.RemoteRevision == note.RemoteRevision && PathsEqual(path, note.PathRemote))
+				return RemoteDownloadResult.UpToDate;
+
+			if (PathsEqual(path, note.PathRemote)) remote.Path = note.Path;
+			remote.RemoteFolder = remote.Path;
+			note.ApplyUpdatedData(remote);
 			return RemoteDownloadResult.Updated;
 		}
 
 		public override List<string> ListMissingNotes(List<INote> localnotes)
 		{
-			var remoteNotes = _syncScan.ToList();
-
-			foreach (var lnote in localnotes.Cast<FilesystemNote>())
-			{
-				var r = remoteNotes.FirstOrDefault(p => p.ToLower() == lnote.PathRemote.ToLower());
-				if (r != null) remoteNotes.Remove(r);
-			}
-
-			return remoteNotes;
+			var localIds = new HashSet<Guid>(localnotes.Cast<FilesystemNote>().Select(n => n.ID));
+			localIds.UnionWith(_pendingDeletions);
+			return _paths.Where(p => !localIds.Contains(p.Key)).Select(p => p.Value).ToList();
 		}
 
 		public override INote DownloadNote(string path, out bool success)
 		{
-			if (File.Exists(path))
+			if (TryGetNoteId(path, out var id) && _paths.TryGetValue(id, out var scannedPath) && PathsEqual(scannedPath, path))
 			{
-				success = true;
-				return ReadNoteFromPath(path);
+				try
+				{
+					var note = ReadNote(scannedPath, id);
+					success = true;
+					return note;
+				}
+				catch (FileNotFoundException)
+				{
+					// The file disappeared after the scan.
+				}
 			}
-			else
-			{
-				success = false;
-				return null;
-			}
+
+			success = false;
+			return null;
 		}
 
 		public override void DeleteNote(INote inote)
 		{
-			var note = (FilesystemNote) inote;
+			var note = (FilesystemNote)inote;
+			if (note.IsConflictNote || string.IsNullOrEmpty(note.PathRemote)) return;
 
-			if (note.IsConflictNote) return;
+			if (!_paths.TryGetValue(note.ID, out var path))
+			{
+				CheckStillMissing(note);
+				return;
+			}
 
-			if (File.Exists(note.PathRemote)) ANFileSystemUtil.DeleteFileAndFolderIfEmpty(FilesystemPlugin.Name, _logger, _config.Folder, note.PathRemote);
+			var remote = ReadNote(path, note.ID);
+			if (!PathsEqual(path, note.PathRemote) || remote.RemoteRevision != note.RemoteRevision)
+				throw new IOException($"The note '{note.ID}' was moved or changed on disk. The file at '{path}' was kept.");
+
+			FilesystemFile.Delete(remote);
+			_paths.Remove(note.ID);
+			CleanEmptyFolder(Path.GetDirectoryName(path));
 		}
 
-		private FilesystemNote ReadNoteFromPath(string path)
+		private void ScanFolder(string directory, int depth)
 		{
-			var info = new FileInfo(path);
+			foreach (var path in Directory.EnumerateFiles(directory))
+			{
+				if (FilesystemFile.IsRecoveryFile(path))
+					throw new IOException($"An interrupted Filesystem operation left a recovery file at '{path}'. Review it before synchronizing.");
 
-			var note = new FilesystemNote(Guid.NewGuid(), _config);
+				if (!TryGetNoteId(path, out var id)) continue;
+				if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+					throw new IOException($"Cannot synchronize a linked Markdown file: '{path}'.");
+				if (_paths.TryGetValue(id, out var other))
+					throw new IOException($"Duplicate note GUID '{id}' in '{other}' and '{path}'. Both files were kept.");
+
+				_paths.Add(id, path);
+			}
+
+			if (depth == 1) return;
+			foreach (var subdirectory in Directory.EnumerateDirectories(directory))
+			{
+				CheckDirectory(subdirectory, false);
+				ScanFolder(subdirectory, depth - 1);
+			}
+		}
+
+		private FilesystemNote ReadNote(string path, Guid id)
+		{
+			CheckDirectoryChain(Path.GetDirectoryName(path));
+			var bytes = FilesystemFile.Read(path, out var isLocked, out var revision);
+			FilesystemMarkdown.Read(bytes, path, out var title, out var body);
+			var info = new FileInfo(path);
+			var folder = ANFileSystemUtil.GetDirectoryPath(_root, info.DirectoryName);
+			var note = new FilesystemNote(id, _config);
 
 			using (note.SuppressDirtyChanges())
 			{
-				note.Title = Path.GetFileNameWithoutExtension(info.FullName);
-				note.Path = ANFileSystemUtil.GetDirectoryPath(_config.Folder, info.DirectoryName);
-				note.Text  = File.ReadAllText(info.FullName, _config.Encoding);
+				note.Title = title;
+				note.Text = body;
+				note.Path = folder;
 				note.CreationDate = info.CreationTime;
 				note.SetModificationDate(info.LastWriteTime);
-				note.PathRemote = info.FullName;
-				note.IsLocked = info.IsReadOnly;
+				note.IsLocked = isLocked;
+				note.PathRemote = path;
+				note.RemoteRevision = revision;
+				note.RemoteFolder = folder;
 			}
-
 			return note;
 		}
 
-		private void WriteNoteToPath(FilesystemNote note, string path)
+		private void Publish(FilesystemNote note, string path, FilesystemNote previous)
 		{
-			Directory.CreateDirectory(Path.GetDirectoryName(path));
+			var bytes = FilesystemMarkdown.Write(note.Title, note.Text);
+			var directory = Path.GetDirectoryName(path);
+			CheckDirectoryChain(directory, true);
+			Directory.CreateDirectory(directory);
+			CheckDirectoryChain(directory);
+			if (previous != null) CheckDirectoryChain(Path.GetDirectoryName(previous.PathRemote));
 
-			FileInfo fileBefore = new FileInfo(path);
-			if (fileBefore.Exists && fileBefore.IsReadOnly) fileBefore.IsReadOnly = false;
+			FilesystemFile.Publish(path, bytes, note.IsLocked, previous);
+			_paths[note.ID] = path;
 
-			File.WriteAllText(path, note.Text);
+			note.PathRemote = path;
+			note.RemoteRevision = FilesystemFile.GetRevision(bytes, note.IsLocked);
+			note.RemoteFolder = note.Path;
+			note.SetModificationDate(File.GetLastWriteTime(path));
+			if (previous != null && !PathsEqual(path, previous.PathRemote))
+				CleanEmptyFolder(Path.GetDirectoryName(previous.PathRemote));
+		}
 
-			new FileInfo(path).IsReadOnly = note.IsLocked;
+		private static void AcceptRemoteLocation(FilesystemNote note, FilesystemNote remote)
+		{
+			if (!string.IsNullOrEmpty(note.PathRemote) &&
+			    !PathsEqual(note.PathRemote, remote.PathRemote) &&
+			    note.Path.EqualsWithCase(note.RemoteFolder))
+			{
+				using (note.SuppressDirtyChanges()) note.Path = remote.Path;
+			}
+		}
 
-			note.SetModificationDate(new FileInfo(path).LastWriteTime);
+		private string GetDestination(FilesystemNote note)
+		{
+			if (note.Path.Count >= _config.SearchDepth)
+				throw new IOException($"The destination folder for note '{note.ID}' exceeds the configured search depth.");
+			return GetPathInRoot(note.GetPath(_config));
+		}
+
+		private string GetPathInRoot(string path)
+		{
+			var fullPath = Path.GetFullPath(path);
+			var prefix = _root.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+				? _root : _root + Path.DirectorySeparatorChar;
+			if (!fullPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+				throw new IOException($"The note path '{fullPath}' is outside the configured folder '{_root}'.");
+
+			return fullPath;
+		}
+
+		private void CheckStillMissing(FilesystemNote note)
+		{
+			var path = GetPathInRoot(note.PathRemote);
+			CheckDirectoryChain(Path.GetDirectoryName(path), true);
+			if (FilesystemFile.GetAttributesIfPresent(path).HasValue)
+				throw new IOException($"The note appeared at '{path}' after the directory scan. Synchronize again.");
+		}
+
+		private static void CheckDirectoryChain(string directory, bool allowMissing = false)
+		{
+			var parent = Path.GetDirectoryName(directory);
+			if (parent != null) CheckDirectoryChain(parent, allowMissing);
+			CheckDirectory(directory, allowMissing);
+		}
+
+		private static void CheckDirectory(string directory, bool allowMissing)
+		{
+			var attributes = FilesystemFile.GetAttributesIfPresent(directory);
+			if (!attributes.HasValue && allowMissing) return;
+			if (!attributes.HasValue || (attributes.Value & FileAttributes.Directory) == 0)
+				throw new IOException($"Expected a note folder at '{directory}'.");
+			if ((attributes.Value & FileAttributes.ReparsePoint) != 0)
+				throw new IOException($"Cannot synchronize through a linked folder: '{directory}'.");
+		}
+
+		private void CleanEmptyFolder(string directory)
+		{
+			if (PathsEqual(directory, _root)) return;
+			try
+			{
+				CheckDirectoryChain(directory);
+				ANFileSystemUtil.DeleteFolderIfEmpty(FilesystemPlugin.Name, _logger, _root, directory);
+			}
+			catch (IOException e)
+			{
+				_logger.Debug(FilesystemPlugin.Name, $"Could not clean up note folder '{directory}': {e.Message}");
+			}
+			catch (UnauthorizedAccessException e)
+			{
+				_logger.Debug(FilesystemPlugin.Name, $"Could not clean up note folder '{directory}': {e.Message}");
+			}
+		}
+
+		private static bool PathsEqual(string first, string second)
+		{
+			return string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
+		}
+
+		private static bool TryGetNoteId(string path, out Guid id)
+		{
+			var fileName = Path.GetFileNameWithoutExtension(path);
+			id = Guid.Empty;
+			return string.Equals(Path.GetExtension(path), ".md", StringComparison.OrdinalIgnoreCase) &&
+			       fileName.Length == 32 && Guid.TryParseExact(fileName, "N", out id) && id != Guid.Empty;
 		}
 	}
 }

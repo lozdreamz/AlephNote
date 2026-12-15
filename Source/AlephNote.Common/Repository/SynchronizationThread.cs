@@ -216,6 +216,7 @@ namespace AlephNote.Common.Repository
 				{
 					var realnote = notetuple.Item1;
 					var clonenote = notetuple.Item2;
+					var localRevision = (clonenote as IConcurrentUploadNote)?.LocalChangeVersion;
 
 					_log.Info("Sync", string.Format("Upload note {0}", clonenote.UniqueName));
 
@@ -235,11 +236,15 @@ namespace AlephNote.Common.Repository
 						case RemoteUploadResult.Uploaded:
 							_dispatcher.Invoke(() =>
 							{
-								if (realnote.IsLocalSaved)
+								if (CanApplySnapshot(realnote, localRevision))
 								{
 									realnote.OnAfterUpload(clonenote);
 									realnote.ResetRemoteDirty("Note was successfully uploaded (no conflict)");
 									_repo.SaveNote(realnote);
+								}
+								else
+								{
+									AcknowledgeConcurrentUpload(realnote, clonenote);
 								}
 							});
 							break;
@@ -256,7 +261,7 @@ namespace AlephNote.Common.Repository
 
 						case RemoteUploadResult.Conflict:
 							_log.Warn("Sync", "Uploading note " + clonenote.UniqueName + " resulted in conflict");
-							ResolveUploadConflict(realnote, clonenote, conflictnote, keepNoteRemoteDirtyWithConflict);
+							ResolveUploadConflict(realnote, clonenote, conflictnote, keepNoteRemoteDirtyWithConflict, localRevision);
 							break;
 
 						default:
@@ -303,14 +308,15 @@ namespace AlephNote.Common.Repository
 		/// <param name="realnote">The real note in the repository (owned by UI Thread)</param>
 		/// <param name="clonenote">The new note data</param>
 		/// <param name="conflictnote">The conflicting note</param>
-		private void ResolveUploadConflict(INote realnote, INote clonenote, INote conflictnote, bool keepNoteRemoteDirty)
+		/// <param name="localRevision">The local change counter before upload, if supplied by the plugin</param>
+		private void ResolveUploadConflict(INote realnote, INote clonenote, INote conflictnote, bool keepNoteRemoteDirty, long? localRevision)
 		{
 			switch (_conflictStrategy)
 			{
 				case ConflictResolutionStrategy.UseClientVersion:
 					_dispatcher.Invoke(() =>
 					{
-						if (realnote.IsLocalSaved)
+						if (CanApplySnapshot(realnote, localRevision))
 						{
 							realnote.OnAfterUpload(clonenote);
 							if (!keepNoteRemoteDirty) realnote.ResetRemoteDirty("Upload conflict was solved by [UseClientVersion]");
@@ -322,6 +328,7 @@ namespace AlephNote.Common.Repository
 						}
 						else
 						{
+							AcknowledgeConcurrentUpload(realnote, clonenote);
 							_log.Warn("Sync", "Resolve conflict: UseClientVersion (do nothing cause note changed locally)");
 						}
 					});
@@ -329,6 +336,7 @@ namespace AlephNote.Common.Repository
 				case ConflictResolutionStrategy.UseServerVersion:
 					_dispatcher.Invoke(() =>
 					{
+						if (localRevision.HasValue && !CanApplySnapshot(realnote, localRevision)) return;
 						realnote.ApplyUpdatedData(clonenote);
 						realnote.TriggerOnChanged(true);
 						realnote.SetLocalDirty("Upload conflict was solved by [UseServerVersion]");
@@ -343,7 +351,7 @@ namespace AlephNote.Common.Repository
 				case ConflictResolutionStrategy.UseClientCreateConflictFile:
 					_dispatcher.Invoke(() =>
 					{
-						if (realnote.IsLocalSaved)
+						if (CanApplySnapshot(realnote, localRevision))
 						{
 							realnote.OnAfterUpload(clonenote);
 							if (!keepNoteRemoteDirty) realnote.ResetRemoteDirty("Upload conflict was solved by [UseClientCreateConflictFile]");
@@ -353,6 +361,7 @@ namespace AlephNote.Common.Repository
 						}
 						else
 						{
+							AcknowledgeConcurrentUpload(realnote, clonenote);
 							_log.Warn("Sync", "Resolve conflict: UseClientCreateConflictFile (do not [OnAfterUpload] cause note changed locally)");
 						}
 
@@ -369,6 +378,7 @@ namespace AlephNote.Common.Repository
 				case ConflictResolutionStrategy.UseServerCreateConflictFile:
 					_dispatcher.Invoke(() =>
 					{
+						if (localRevision.HasValue && !CanApplySnapshot(realnote, localRevision)) return;
 						realnote.ApplyUpdatedData(clonenote);
 						realnote.TriggerOnChanged(true);
 						realnote.SetLocalDirty("Upload conflict was solved by [UseServerCreateConflictFile]");
@@ -390,7 +400,7 @@ namespace AlephNote.Common.Repository
 				case ConflictResolutionStrategy.ManualMerge:
 					_dispatcher.Invoke(() =>
 					{
-						if (realnote.IsLocalSaved)
+						if (CanApplySnapshot(realnote, localRevision))
 						{
 							realnote.OnAfterUpload(clonenote);
 							if (!keepNoteRemoteDirty) realnote.ResetRemoteDirty("Upload conflict was solved by [ManualMerge]");
@@ -401,6 +411,7 @@ namespace AlephNote.Common.Repository
 						else
 						{
 							_log.Warn("Sync", "Resolve conflict: ManualMerge (do not [OnAfterUpload] cause note changed locally)");
+							if (localRevision.HasValue) return;
 						}
 
 						var txt0 = clonenote.Text;
@@ -460,6 +471,7 @@ namespace AlephNote.Common.Repository
 				{
 					var realnote = notetuple.Item1;
 					var clonenote = notetuple.Item2;
+					var localRevision = (clonenote as IConcurrentUploadNote)?.LocalChangeVersion;
 
 					_log.Info("Sync", string.Format("Download note {0}", clonenote.UniqueName));
 					if (!realnote.IsLocalSaved)
@@ -480,7 +492,7 @@ namespace AlephNote.Common.Repository
 							_log.Info("Sync", "Downloading note -> Updated");
 							_dispatcher.Invoke(() =>
 							{
-								if (realnote.IsLocalSaved)
+								if (CanApplySnapshot(realnote, localRevision))
 								{
 									realnote.ApplyUpdatedData(clonenote);
 									realnote.TriggerOnChanged(true);
@@ -499,7 +511,7 @@ namespace AlephNote.Common.Repository
 							_log.Info("Sync", "Downloading note -> DeletedOnRemote");
 							_dispatcher.Invoke(() =>
 							{
-								if (realnote.IsLocalSaved)
+								if (CanApplySnapshot(realnote, localRevision))
 								{
 									_repo.DeleteNote(realnote, false);
 								}
@@ -514,6 +526,29 @@ namespace AlephNote.Common.Repository
 							throw new ArgumentOutOfRangeException();
 					}
 				});
+		}
+
+		private bool CanApplySnapshot(INote note, long? localRevision)
+		{
+			if (!note.IsLocalSaved) return false;
+			return !localRevision.HasValue ||
+			       (_repo.Notes.Contains(note) && ((IConcurrentUploadNote)note).LocalChangeVersion == localRevision.Value);
+		}
+
+		private void AcknowledgeConcurrentUpload(INote note, INote uploaded)
+		{
+			if (!(note is IConcurrentUploadNote concurrentNote)) return;
+
+			if (_repo.Notes.Contains(note))
+			{
+				concurrentNote.ApplyUploadMetadata(uploaded);
+				note.SetRemoteDirty("Newer local changes were made during upload");
+				_repo.SaveNote(note);
+			}
+			else if (_repo.LocalDeletedNotes.Contains(note))
+			{
+				concurrentNote.ApplyUploadMetadata(uploaded);
+			}
 		}
 
 		private void DeleteNotes(List<INote> notesToDelete, ICollection<Tuple<string, Exception>> errors)

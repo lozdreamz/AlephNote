@@ -11,7 +11,7 @@ using AlephNote.PluginInterface.Datatypes;
 
 namespace AlephNote.Plugins.Filesystem
 {
-	class FilesystemNote : BasicHierarchicalNote
+	class FilesystemNote : BasicHierarchicalNote, IConcurrentUploadNote
 	{
 		private Guid _id;
 		public Guid ID { get { return _id; } set { _id = value; OnPropertyChanged(); } }
@@ -27,6 +27,9 @@ namespace AlephNote.Plugins.Filesystem
 
 		private string _pathRemote = "";
 		public string PathRemote { get { return _pathRemote; } set { _pathRemote = value; OnPropertyChanged(); } }
+		public string RemoteRevision { get; set; } = "";
+		public DirectoryPath RemoteFolder { get; set; } = DirectoryPath.Root();
+		public long LocalChangeVersion { get; private set; }
 
 		private DateTimeOffset _creationDate = DateTimeOffset.FromUnixTimeMilliseconds(0);
 		public override DateTimeOffset CreationDate { get { return _creationDate; } set { _creationDate = value; OnPropertyChanged(); } }
@@ -55,17 +58,22 @@ namespace AlephNote.Plugins.Filesystem
 		public string GetPath(FilesystemConfig cfg)
 		{
 			var dat = new[] { cfg.Folder }
-				.Concat(Path.Enumerate().Select(p => CleanForFS(p, p)))
-				.Concat(new[] { CleanForFS(Title, UniqueName) + "." + cfg.Extension });
+				.Concat(Path.Enumerate().Select(p => CleanFolderName(p)))
+				.Concat(new[] { _id.ToString("N") + ".md" });
 
 			return System.IO.Path.Combine(dat.ToArray());
 		}
 
-		private static string CleanForFS(string str, string uniq)
+		private static string CleanFolderName(string name)
 		{
-			var fn = ANFilenameHelper.StripStringForFilename(str, '_');
-			if (string.IsNullOrWhiteSpace(fn)) fn = ANFilenameHelper.StripStringForFilename(uniq);
-			return fn;
+			var cleaned = ANFilenameHelper.StripStringForFilename(name, '_');
+			if (string.IsNullOrWhiteSpace(cleaned) || cleaned == "." || cleaned == ".." ||
+			    cleaned.StartsWith(" ", StringComparison.Ordinal) || cleaned.EndsWith(" ", StringComparison.Ordinal) ||
+			    cleaned.EndsWith(".", StringComparison.Ordinal) || cleaned.IndexOfAny(System.IO.Path.GetInvalidFileNameChars()) >= 0)
+			{
+				throw new IOException($"Invalid note folder name '{name}'.");
+			}
+			return cleaned;
 		}
 
 		public override string UniqueName => _id.ToString("B");
@@ -78,6 +86,8 @@ namespace AlephNote.Plugins.Filesystem
 				new XElement("Text", XHelper.ConvertToC80Base64(_text)),
 				new XElement("Title", Convert.ToBase64String(Encoding.UTF8.GetBytes(_title))),
 				new XElement("PathRemote", _pathRemote),
+				new XElement("RemoteRevision", RemoteRevision),
+				new XElement("RemoteFolder", RemoteFolder.Serialize()),
 				new XElement("CreationDate", XHelper.ToString(_creationDate)),
 				new XElement("ModificationDate", XHelper.ToString(_modificationDate)),
 				new XElement("Path", Path.Serialize()),
@@ -100,6 +110,8 @@ namespace AlephNote.Plugins.Filesystem
 				_title = Encoding.UTF8.GetString(Convert.FromBase64String(XHelper.GetChildValueString(input, "Title")));
 				_path = DirectoryPath.Deserialize(XHelper.GetChildrenOrEmpty(input, "Path", "PathComponent"));
 				_pathRemote = XHelper.GetChildValueString(input, "PathRemote");
+				RemoteRevision = XHelper.GetChildValue(input, "RemoteRevision", string.Empty);
+				RemoteFolder = DirectoryPath.Deserialize(XHelper.GetChildrenOrEmpty(input, "RemoteFolder", "PathComponent"));
 				_creationDate = XHelper.GetChildValueDateTimeOffset(input, "CreationDate");
 				_modificationDate = XHelper.GetChildValueDateTimeOffset(input, "ModificationDate");
 				_isLocked = XHelper.GetChildValue(input, "IsLocked", false);
@@ -116,6 +128,9 @@ namespace AlephNote.Plugins.Filesystem
 				n._title            = _title;
 				n._path             = _path;
 				n._pathRemote       = _pathRemote;
+				n.RemoteRevision    = RemoteRevision;
+				n.RemoteFolder      = RemoteFolder;
+				n.LocalChangeVersion = LocalChangeVersion;
 				n._creationDate     = _creationDate;
 				n._modificationDate = _modificationDate;
 				n._isLocked         = _isLocked;
@@ -130,8 +145,17 @@ namespace AlephNote.Plugins.Filesystem
 			using (SuppressDirtyChanges())
 			{
 				_modificationDate = other.ModificationDate;
-				_pathRemote       = other._pathRemote;
+				ApplyUploadMetadata(other);
+				if (!Path.EqualsWithCase(other.Path)) Path = other.Path;
 			}
+		}
+
+		public void ApplyUploadMetadata(INote uploadedNote)
+		{
+			var other = (FilesystemNote)uploadedNote;
+			_pathRemote = other.PathRemote;
+			RemoteRevision = other.RemoteRevision;
+			RemoteFolder = other.RemoteFolder;
 		}
 
 		public override void ApplyUpdatedData(INote clonenote)
@@ -145,12 +169,15 @@ namespace AlephNote.Plugins.Filesystem
 				_title            = other.Title;
 				_path             = other.Path;
 				_pathRemote       = other.PathRemote;
+				RemoteRevision    = other.RemoteRevision;
+				RemoteFolder      = other.RemoteFolder;
 				_isLocked         = other.IsLocked;
 			}
 		}
 
 		public override void UpdateModificationDate(string propSource, bool clearConflictFlag)
 		{
+			LocalChangeVersion++;
 			SetModificationDate(DateTimeOffset.Now);
 			if (clearConflictFlag && IsConflictNote) IsConflictNote = false;
 		}
