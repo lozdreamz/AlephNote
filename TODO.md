@@ -29,9 +29,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPl
 
 ## P1 — BUILD-001: полностью успешная сборка
 
-**Статус:** Open. Можно выполнить как подготовительный шаг к функциональным исправлениям.
+**Статус:** Done. Сборка и smoke-тест Filesystem подтверждены на Windows.
 
-На VS 2026 SDK 11.0.101: 11 succeeded, 1 failed. Sodium.Core, netstandard1.6: CS1503 в Utilities.cs:257, `sbyte*` → `char*`. netstandard2.0 собирается. Исследовать возможность исключить ненужный target без изменения submodule; если это невозможно, предложить варианты владельцу. Не менять криптографический код ради подавления ошибки. Приёмка: чистая сборка AlephNote.App и необходимых зависимостей без ошибок; повторный smoke-тест Filesystem. Не требуется сборка исключённого Eto.
+Исходный результат в VS 2026 с SDK 11.0.101 — 11 успешных проектов и один с ошибкой. Sodium.Core падает с CS1503 в `Utilities.cs:257` при сборке под `netstandard1.6`. `Source/External/Directory.Build.targets` ограничивает список целевых платформ Sodium.Core до `netstandard2.0`. Правило находится в основном репозитории и применяется по пути к проекту Sodium.Core.
+
+- [x] `Rebuild Solution` в VS 2026 с SDK 11.0.101, `Debug / Any CPU`, с выгруженным `AlephNote.Eto` завершился с результатом `13 succeeded, 0 failed`. Sodium.Core собран для `netstandard2.0`, приложение — в `Bin/Debug/AlephNote.App.exe`.
+- [x] Владелец подтвердил успешный повторный smoke-тест Filesystem после пересборки.
 
 ## P1 — SAFETY-001: автообновление форка
 
@@ -74,7 +77,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPl
 ## Завершённые подготовительные этапы
 
 - ENV-001 (Done): VS 2026, форк, Git, WSL/Codex, согласование CRLF/LF, submodules, переход с master на v1.7.16/develop. OpenCode — возможный второй агент; его запуск в проекте пока не подтверждён.
-- ENV-002 (Done): ручной smoke-тест оригинальной сборки: запуск, создание Filesystem-аккаунта, две заметки, sync, закрытие/открытие — работает. Полная сборка остаётся BUILD-001.
+- ENV-002 (Done): ручной smoke-тест оригинальной сборки: запуск, создание Filesystem-аккаунта, две заметки, sync, закрытие/открытие — работает. Полная сборка подтверждена в BUILD-001.
 - CFG-000 (Resolved by setting): кириллица в имени файла исправлена галочкой Support for international characters in filenames, без изменения исходников.
 
 ## Передача работы
