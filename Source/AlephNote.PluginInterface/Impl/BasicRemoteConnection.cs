@@ -1,13 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Net;
 
 namespace AlephNote.PluginInterface.Impl
 {
 	public abstract class BasicRemoteConnection : IRemoteStorageConnection
 	{
-		public static Func<IWebProxy, string, ISimpleJsonRest> SimpleJsonRestWrapper = (rest, proxy) => { throw new NotImplementedException(); };
-
 		public abstract void StartSync(IRemoteStorageSyncPersistance data, List<INote> localnotes, List<INote> localdeletednotes);
 		public abstract void FinishSync(out bool immediateResync);
 
@@ -20,11 +17,6 @@ namespace AlephNote.PluginInterface.Impl
 		public abstract RemoteDownloadResult UpdateNoteFromRemote(INote note);
 		public abstract INote DownloadNote(string id, out bool success);
 		public abstract void DeleteNote(INote note);
-
-		public ISimpleJsonRest CreateJsonRestClient(IWebProxy proxy, string host)
-		{
-			return SimpleJsonRestWrapper(proxy, host);
-		}
 
 		public virtual void OnAfterSyncError(INoteRepository repo, Exception e)
         {

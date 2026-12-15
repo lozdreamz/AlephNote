@@ -62,17 +62,16 @@ namespace AlephNote.Properties {
         
         /// <summary>
         ///   Looks up a localized string similar to [Accounts]
-        ///AlephNote is based around remotes that come from various plugins.
-        ///Here you can specify where your notes are synchronized from/to (normally this is a specific server/service).
+        ///AlephNote provides two ways to store notes.
         ///
-        ///Press the (+) Button to add a new remote configuration and select it from the dropdown box.
-        ///Then enter your remote-specific configurations.
+        /// - Filesystem: Synchronize notes with Markdown files in a folder.
+        /// - Headless: Store notes in the local repository without synchronization.
         ///
-        ///The following remotes are provided by default:
+        ///Use the (+) button to add an account and choose its storage provider.
+        ///You can save multiple accounts and switch between them.
         ///
-        /// - SimpleNote:   Synchronization with the SimpleNote server
-        /// - StandardNote: Synchronization with a StandardFile server
-        /// - Ne [rest of string was truncated]&quot;;.
+        ///[ConfigInterval]
+        /// [rest of string was truncated]&quot;;.
         /// </summary>
         internal static string HelpTexts {
             get {

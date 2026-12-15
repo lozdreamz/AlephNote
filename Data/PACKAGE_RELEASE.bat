@@ -27,10 +27,23 @@ echo.
 echo "rd Package"
 if exist Package echo "(exists)"
 if exist Package rd /S /Q Package
+if exist Package exit /b 1
 echo.
 
 echo "xcopy Release Package"
 xcopy /s /i Release Package
+if errorlevel 1 exit /b 1
+echo.
+
+@REM Only package the plugins shipped by this fork.
+if exist Package\Plugins rmdir /S /Q Package\Plugins
+if exist Package\Plugins exit /b 1
+mkdir Package\Plugins
+if errorlevel 1 exit /b 1
+for %%P in (FilesystemPlugin.dll HeadlessPlugin.dll) do (
+    copy /Y "Release\Plugins\%%P" "Package\Plugins\"
+    if errorlevel 1 exit /b 1
+)
 echo.
 
 echo "cd Package"
@@ -68,24 +81,6 @@ echo.
 
 echo "rd .notes"
 if exist .notes rd /S /Q .notes
-echo.
-
-echo "cd Plugins"
-cd Plugins
-echo "[pwd] %cd%"
-echo.
-
-echo "del symbols"
-del /q *.pdb
-del /q *.vshost.exe
-del /q *.manifest
-del /q *.xml
-del /q *.deps.json
-echo.
-
-echo "cd .."
-cd ..
-echo "[pwd] %cd%"
 echo.
 
 echo "copy AlephNote.exe.config"

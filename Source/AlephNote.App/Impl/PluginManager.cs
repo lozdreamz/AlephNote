@@ -7,29 +7,28 @@ using AlephNote.Common.Network;
 using AlephNote.Common.Plugins;
 using AlephNote.Common.Util;
 using AlephNote.PluginInterface;
-using AlephNote.PluginInterface.Impl;
 
 namespace AlephNote.Impl
 {
 	public class PluginManager : IPluginManager
 	{
 		private readonly HashSet<Guid> _pluginIDs = new HashSet<Guid>(); 
-		private List<IRemotePlugin> _provider = new List<IRemotePlugin>();
+		private readonly List<IRemotePlugin> _provider = new List<IRemotePlugin>();
 		public IEnumerable<IRemotePlugin> LoadedPlugins { get { return _provider; } }
 
 		public static IPluginManager Inst => PluginManagerSingleton.Inst;
 
 		public void LoadPlugins(string baseDirectory)
 		{
-			_provider = new List<IRemotePlugin>();
+			_provider.Clear();
+			_pluginIDs.Clear();
 
-			var pluginPath = Path.Combine(baseDirectory, @"plugins\");
-			var pluginfiles = Directory.GetFiles(pluginPath, "*.dll");
-
-			BasicRemoteConnection.SimpleJsonRestWrapper = (p, h) => new SimpleJsonRest(p, h);
-
-			foreach (var path in pluginfiles)
+			var pluginPath = Path.Combine(baseDirectory, "Plugins");
+			foreach (var fileName in new[] { "FilesystemPlugin.dll", "HeadlessPlugin.dll" })
 			{
+				var path = Path.Combine(pluginPath, fileName);
+				if (!File.Exists(path)) continue;
+
 				try
 				{
 					LoadPluginsFromAssembly(path);
@@ -52,10 +51,7 @@ namespace AlephNote.Impl
 
 		private void LoadPluginsFromAssembly(string path)
 		{
-			AssemblyName an = AssemblyName.GetAssemblyName(path);
-			Assembly assembly = Assembly.Load(an);
-
-			if (assembly == null) throw new Exception("Could not load assembly '" + an.FullName + "'");
+			var assembly = Assembly.LoadFrom(path);
 
 			Type[] types = assembly.GetTypes();
 			foreach (Type type in types)

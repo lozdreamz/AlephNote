@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Xml.Linq;
 using AlephNote.Common.Plugins;
 using AlephNote.Common.Util;
+using AlephNote.Common.Exceptions;
 using AlephNote.PluginInterface;
 using AlephNote.PluginInterface.Objects;
 using AlephNote.PluginInterface.Objects.AXML;
@@ -229,7 +230,8 @@ namespace AlephNote.Common.AlephXMLSerialization
 		{
 			var rsa = new RemoteStorageAccount();
 			rsa.ID = XHelper.GetChildValue(e, "ID", Guid.Empty);
-			rsa.Plugin = PluginManagerSingleton.Inst.GetPlugin(XHelper.GetChildValue(e, "Plugin", Guid.Empty));
+			var pluginID = XHelper.GetChildValue(e, "Plugin", Guid.Empty);
+			rsa.Plugin = PluginManagerSingleton.Inst.GetPlugin(pluginID) ?? throw new MissingPluginException(pluginID);
 			rsa.Config = rsa.Plugin.CreateEmptyRemoteStorageConfiguration();
 			rsa.Config.Deserialize(XHelper.GetChildOrThrow(e, "Config").Elements().Single(), opt);
 			return rsa;

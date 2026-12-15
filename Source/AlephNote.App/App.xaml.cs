@@ -111,6 +111,13 @@ namespace AlephNote
 					IsFirstLaunch = true;
 				}
 			}
+			catch (MissingPluginException e)
+			{
+				ExceptionDialog.Show(null, "Note provider unavailable",
+					e.Message + " The profile could not be opened.", e);
+				Shutdown(1);
+				return;
+			}
 			catch (Exception e)
 			{
 				ExceptionDialog.Show(null, "Could not load settings", "Could not load settings from " + AppSettings.PATH_SETTINGS, e);

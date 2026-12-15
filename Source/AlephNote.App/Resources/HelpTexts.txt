@@ -1,19 +1,11 @@
 ﻿[Accounts]
-AlephNote is based around remotes that come from various plugins.
-Here you can specify where your notes are synchronized from/to (normally this is a specific server/service).
+AlephNote provides two ways to store notes.
 
-Press the (+) Button to add a new remote configuration and select it from the dropdown box.
-Then enter your remote-specific configurations.
+ - Filesystem: Synchronize notes with Markdown files in a folder.
+ - Headless: Store notes in the local repository without synchronization.
 
-The following remotes are provided by default:
-
- - SimpleNote:   Synchronization with the SimpleNote server
- - StandardNote: Synchronization with a StandardFile server
- - Nextcloud:    Synchronization with a Nextcloud server that has the Notes plugin.
- - Filesystem:   Synchronization with raw text files anywhere on your local file system
- - Headless:     No synchronization, all notes exist only in your local repository
-
-You can have multiple configurations saved, but only one is ever active.
+Use the (+) button to add an account and choose its storage provider.
+You can save multiple accounts and switch between them.
 
 [ConfigInterval]
 AlephNote uses a background thread to synchronize the local data with the configured remote.

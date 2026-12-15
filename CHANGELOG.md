@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Plugins
+
+- Удалены Simplenote, Standard Notes, Nextcloud и Evernote, а также зависимости Sodium.Core и Argon2. Сборка и загрузчик используют Filesystem и Headless. Профиль с недоступным провайдером отклоняется до открытия репозитория. Владелец подтвердил ручной тест работы с заметками. На Windows прошли автоматические проверки сборок Debug и Release, включая повторное открытие заметок в обоих режимах и проверку состава архива Release.
+
 ### Build
 
 - Закрыт BUILD-001. Правило MSBuild ограничивает сборку Sodium.Core целевой платформой `netstandard2.0`. Полная пересборка в VS 2026 с выгруженным `AlephNote.Eto` прошла без ошибок (`13 succeeded, 0 failed`). Владелец подтвердил успешный smoke-тест Filesystem на Windows.

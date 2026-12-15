@@ -82,12 +82,7 @@ namespace AlephNote.WPF.Windows
 
 		public FirstStartupViewmodel(FirstStartupWindow o)
 		{
-			var guidLocal      = Guid.Parse("37de6de1-26b0-41f5-b252-5e625d9ecfa3");
-			var guidSimpleNote = Guid.Parse("4c73e687-3803-4078-9bf0-554aaafc0873");
-
-			SelectedProvider = AvailableProvider.FirstOrDefault(p => p.GetUniqueID() == guidSimpleNote) ??
-							   AvailableProvider.FirstOrDefault(p => p.GetUniqueID() == guidLocal) ??
-							   AvailableProvider.FirstOrDefault();
+			SelectedProvider = PluginManager.Inst.GetDefaultPlugin();
 
 			_owner = o;
 		}

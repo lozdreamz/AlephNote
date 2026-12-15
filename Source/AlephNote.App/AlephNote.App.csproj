@@ -11,7 +11,7 @@
     <RootNamespace>AlephNote</RootNamespace>
 
     <AssemblyTitle>AlephNote.App</AssemblyTitle>
-    <AssemblyDescription>A Note client for multiple online or local backends</AssemblyDescription>
+    <AssemblyDescription>A desktop note editor with local and filesystem storage</AssemblyDescription>
     <AssemblyCompany>Mikescher.com</AssemblyCompany>
     <AssemblyProduct>AlephNote.App</AssemblyProduct>
     <AssemblyCopyright>Copyright © 2021</AssemblyCopyright>
