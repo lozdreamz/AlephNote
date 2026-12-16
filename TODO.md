@@ -70,7 +70,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPl
 
 ## P2 — CLEAN-003: исключение AlephNote.Eto
 
-**Статус:** Open. Кроссплатформенный интерфейс не нужен в основном Windows-сценарии. Согласовать исключение из solution или удаление исходников. Не ретаргетить .NET Framework 4.6 ради него.
+**Статус:** Done. `AlephNote.Eto` исключён из `Source/AlephNote.sln`, исходники проекта удалены. Владелец подтвердил сборку в VS 2026 без ошибок и принял изменение.
 
 ## P3 — UI-002: улучшения интерфейса и удобства
 

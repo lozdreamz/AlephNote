@@ -9,7 +9,7 @@ A lightweight desktop note editor with two storage providers.
 
 ## Installation
 
-Open [the solution](Source/AlephNote.sln) from the fork's develop branch in Visual Studio 2026. Unload AlephNote.Eto and build AlephNote.App.
+Open [the solution](Source/AlephNote.sln) from the fork's develop branch in Visual Studio 2026. Build AlephNote.App.
 The [upstream releases](https://github.com/Mikescher/AlephNote/releases/latest) and [upstream manual](https://github.com/Mikescher/AlephNote/wiki/) describe the original project.
 
 > **Attention**  
