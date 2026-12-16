@@ -7,10 +7,12 @@ using System.Net;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Xml.Linq;
 using AlephNote.Common.Network;
 using AlephNote.Common.Plugins;
 using AlephNote.Common.Repository;
 using AlephNote.Common.Settings;
+using AlephNote.Common.Shortcuts;
 using AlephNote.Common.Util;
 using AlephNote.PluginInterface;
 using AlephNote.PluginInterface.AppContext;
@@ -35,6 +37,7 @@ namespace AlephNote.Checks
 			var context = new TestContext(root);
 			var cases = new Action<Fixture>[]
 			{
+				CheckLegacyUpdateSettings,
 				CheckDestinationAppearsAfterScan,
 				CheckMoveRollsBack,
 				CheckFailedRollbackLeavesRecoveryFile,
@@ -113,6 +116,33 @@ namespace AlephNote.Checks
 			Check(File.ReadAllText(backup).EndsWith(InterruptedNoteText, StringComparison.Ordinal), "The recovery file lost the original note.");
 			var error = ExpectIoError(() => test.Scan(NoNotes));
 			Check(error.Message.Contains(backup), "Sync accepted the interrupted operation instead of identifying its recovery file.");
+		}
+
+		private static void CheckLegacyUpdateSettings(Fixture test)
+		{
+			var original = test.Context.Settings;
+			var xml = XElement.Parse(original.Serialize());
+			xml.Add(new XElement("CheckForUpdates", true), new XElement("UpdateToPrerelease", true));
+			var shortcuts = xml.Element("Shortcuts");
+			shortcuts.Add(new XElement("Value", new XAttribute("Key", "CheckForUpdates"), "Control + F12 [Global]"));
+
+			var path = Path.Combine(test.Folder, "legacy-settings.xml");
+			xml.Save(path);
+			var loaded = AppSettings.Load(path);
+
+			Check(loaded.ActiveAccount.ID == original.ActiveAccount.ID, "Loading legacy settings changed the active account.");
+			Check(loaded.Shortcuts.Count() == original.Shortcuts.Count() &&
+			      loaded.Shortcuts.All(s => original.Shortcuts.Contains(s.Key) &&
+			                                original.Shortcuts.ListData[s.Key].Serialize() == s.Value.Serialize()),
+			      "Loading legacy settings changed the other shortcuts.");
+			Check(!ShortcutManager.Contains("CheckForUpdates"), "The old update command is still registered.");
+
+			loaded.Save();
+			var saved = XElement.Load(path);
+			Check(saved.Element("CheckForUpdates") == null && saved.Element("UpdateToPrerelease") == null,
+			      "Saving settings wrote the retired update flags.");
+			Check(!saved.Element("Shortcuts").Elements("Value").Any(v => (string)v.Attribute("Key") == "CheckForUpdates"),
+			      "The old update shortcut survived saving.");
 		}
 
 		private static void CheckDestinationAppearsAfterScan(Fixture test)

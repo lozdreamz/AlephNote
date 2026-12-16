@@ -41,10 +41,6 @@ namespace AlephNote
 
 		public static bool IsFirstLaunch = false;
 
-		public static bool IsUpdateMigration = false;
-		public static Version UpdateMigrationFrom;
-		public static Version UpdateMigrationTo;
-
 		public static Mutex singleInstanceMutex;
 
 		private void Application_Startup(object sender, StartupEventArgs suea)
@@ -80,11 +76,6 @@ namespace AlephNote
 
 			if (Args.Contains("debug")) DebugMode = true;
 
-			UpdateMigrationFrom = Args.GetVersionDefault("migration_from", default);
-			UpdateMigrationTo   = Args.GetVersionDefault("migration_to", default);
-
-			IsUpdateMigration = (UpdateMigrationFrom != default) && (UpdateMigrationTo != default) && Args.Contains("updated");
-
 #if DEBUG
 			DebugMode = true;
 #endif
@@ -97,11 +88,6 @@ namespace AlephNote
 				if (File.Exists(AppSettings.PATH_SETTINGS))
 				{
 					settings = AppSettings.Load(AppSettings.PATH_SETTINGS);
-					if (IsUpdateMigration)
-					{
-						settings.Migrate(UpdateMigrationFrom, UpdateMigrationTo);
-						settings.Save();
-					}
 				}
 				else
 				{

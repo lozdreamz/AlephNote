@@ -132,12 +132,6 @@ namespace AlephNote.WPF.Windows
 
 			OverviewListWidth = new GridLength(settings.OverviewListWidth);
 
-			if (settings.CheckForUpdates)
-			{
-				var t = new Thread(CheckForUpdatesAsync) { Name = "UPDATE_CHECK" };
-				t.Start();
-			}
-
 			if (settings.SendAnonStatistics)
 			{
 				var t = new Thread(UploadUsageStatsAsync) { Name = "STATISTICS_UPLOAD" };
@@ -510,29 +504,6 @@ namespace AlephNote.WPF.Windows
 		public void ForceUpdateUIScroll()
 		{
 			if (Settings.RememberScroll) Owner.ScrollScintilla(_scrollCache.Get(SelectedNote));
-		}
-
-		private void CheckForUpdatesAsync()
-		{
-			#if DEBUG
-			return;
-			#endif
-
-			try
-			{
-				Thread.Sleep(1000);
-				var ghc = new GithubConnection(Settings);
-				var r = ghc.GetLatestRelease(Settings.UpdateToPrerelease);
-
-				if (r.Item1 > App.APP_VERSION)
-				{
-					Application.Current.Dispatcher.BeginInvoke(new Action(() => { UpdateWindow.Show(Owner, this, r.Item1, r.Item2, r.Item3); }));
-				}
-			}
-			catch (Exception e)
-			{
-				App.Logger.Error("Main", "Updatecheck failed: Can't get latest version from github", e);
-			}
 		}
 
 		private void UploadUsageStatsAsync()

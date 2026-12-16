@@ -130,7 +130,6 @@
 				<ctrl:AutoActionMenuItem Header="Readonly mode"        AlephAction="ToggleReadonly"    IsChecked="{Binding Settings.IsReadOnlyMode}" Settings="{Binding Settings}"  />
 			</MenuItem>
 			<MenuItem Header="_Help">
-				<ctrl:AutoActionMenuItem Header="Check for Updates"  AlephAction="CheckForUpdates" Settings="{Binding Settings}"  />
 				<ctrl:AutoActionMenuItem Header="Show Log"           AlephAction="ShowLog"        Settings="{Binding Settings}"  />
 				<ctrl:AutoActionMenuItem Header="About"              AlephAction="ShowAbout"      Settings="{Binding Settings}"  />
 			</MenuItem>

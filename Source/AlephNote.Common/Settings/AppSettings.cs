@@ -225,10 +225,6 @@ namespace AlephNote.Common.Settings
 		private SciRegexEngine _docSearchRegexEngine = SciRegexEngine.CPlusPlus;
 
 		[AlephXMLField]
-		public bool CheckForUpdates { get { return _checkForUpdates; } set { _checkForUpdates = value; OnPropertyChanged(); } }
-		private bool _checkForUpdates = true;
-
-		[AlephXMLField]
 		public bool DoGitMirror { get { return _doGitMirror; } set { _doGitMirror = value; OnPropertyChanged(); } }
 		private bool _doGitMirror = false;
 
@@ -346,7 +342,7 @@ namespace AlephNote.Common.Settings
 
 		[AlephXMLField]
 		public bool AutofocusScintilla { get { return _autofocusScintilla; } set { _autofocusScintilla = value; OnPropertyChanged(); } }
-		private bool _autofocusScintilla = false; // TODO use FocusTarget for more customization (migrate in AutoUpdater)
+		private bool _autofocusScintilla = false; // TODO use FocusTarget for more customization
 
 		[AlephXMLField]
 		public bool FixScintillaScrollMessages { get { return _fixScintillaScrollMessages; } set { _fixScintillaScrollMessages = value; OnPropertyChanged(); } }
@@ -392,10 +388,6 @@ namespace AlephNote.Common.Settings
 		public bool LockOnMinimize { get { return _lockOnMinimize; } set { _lockOnMinimize = value; OnPropertyChanged(); } }
 		private bool _lockOnMinimize = false;
 
-		[AlephXMLField(IsAdvanced = true)]
-		public bool UpdateToPrerelease { get { return _updateToPrerelease; } set { _updateToPrerelease = value; OnPropertyChanged(); } }
-		private bool _updateToPrerelease = false;
-		
 		[AlephXMLField]
 		public bool ClearSearchOnFolderClick { get { return _clearSearchOnFolderClick; } set { _clearSearchOnFolderClick = value; OnPropertyChanged(); } }
 		private bool _clearSearchOnFolderClick = true;
@@ -627,6 +619,14 @@ namespace AlephNote.Common.Settings
 		{
 			_activeAccount = _accounts.FirstOrDefault(a => a.ID == _activeAccount.ID);
 			if (_activeAccount == null) throw new Exception("Deserialization error: ActiveAccount not found in AccountList");
+
+			// Remove the retired action before shortcut registration.
+			const string retiredShortcut = "CheckForUpdates";
+			if (_shortcuts.Contains(retiredShortcut))
+			{
+				var shortcuts = _shortcuts.Where(s => s.Key != retiredShortcut).Select(s => Tuple.Create(s.Key, s.Value));
+				_shortcuts = new KeyValueFlatCustomList<ShortcutDefinition>(shortcuts, ShortcutDefinition.DEFAULT);
+			}
 		}
 
 		public AppSettings Clone()
@@ -768,13 +768,6 @@ namespace AlephNote.Common.Settings
 				Tuple.Create("date+time", new SnippetDefinition("Current Date & Time", "{now:yyyy-MM-dd HH:mm:ss}")),
 			},
 			SnippetDefinition.DEFAULT);
-		}
-
-		public void Migrate(Version from, Version to)
-		{
-			LoggerSingleton.Inst.Info("AppSettings", $"Migrate settings from {from} to {to}");
-			
-			_shortcuts = ShortcutManager.MigrateShortcutSettings(from, to, _shortcuts);
 		}
 
 		public static List<AXMLFieldInfo> Diff(AppSettings a, AppSettings b)

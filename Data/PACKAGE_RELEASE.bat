@@ -35,6 +35,10 @@ xcopy /s /i Release Package
 if errorlevel 1 exit /b 1
 echo.
 
+@REM Exclude updater files left by older builds in the shared output directory.
+if exist "Package\AutoUpdater.*" del /q "Package\AutoUpdater.*"
+if exist "Package\AutoUpdater.*" exit /b 1
+
 @REM Only package the plugins shipped by this fork.
 if exist Package\Plugins rmdir /S /Q Package\Plugins
 if exist Package\Plugins exit /b 1

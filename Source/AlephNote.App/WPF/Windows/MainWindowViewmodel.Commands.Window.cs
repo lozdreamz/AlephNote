@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Windows;
 using System.Windows.Input;
-using AlephNote.Common.Operations;
 using AlephNote.Common.Repository;
 using AlephNote.Common.Settings;
 using AlephNote.PluginInterface.Util;
@@ -28,7 +27,6 @@ namespace AlephNote.WPF.Windows
 		public ICommand SaveAndSyncCommand             => new RelayCommand(SaveAndSync);
 		public ICommand FullResyncCommand              => new RelayCommand(_ => FullResync(true));
 		public ICommand FullUploadCommand              => new RelayCommand(FullUpload);
-		public ICommand ManuallyCheckForUpdatesCommand => new RelayCommand(ManuallyCheckForUpdates);
 		public ICommand HideCommand                    => new RelayCommand(HideMainWindow);
 		public ICommand FocusScintillaCommand          => new RelayCommand(() => Owner.FocusScintilla());
 		public ICommand FocusNotesListCommand          => new RelayCommand(() => Owner.NotesViewControl.FocusNotesList());
@@ -70,29 +68,6 @@ namespace AlephNote.WPF.Windows
 				HideMainWindow();
 			else
 				ShowMainWindow();
-		}
-
-		private void ManuallyCheckForUpdates()
-		{
-			try
-			{
-				var ghc = new GithubConnection(Settings);
-				var r = ghc.GetLatestRelease(Settings.UpdateToPrerelease);
-
-				if (r.Item1 > App.APP_VERSION)
-				{
-					UpdateWindow.Show(Owner, this, r.Item1, r.Item2, r.Item3);
-				}
-				else
-				{
-					MessageBox.Show("You are using the latest version");
-				}
-			}
-			catch (Exception e)
-			{
-				App.Logger.Error("Main", "Can't get latest version from github", e);
-				MessageBox.Show("Cannot get latest version from github API");
-			}
 		}
 
 		public void Exit()

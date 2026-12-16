@@ -44,10 +44,6 @@ If there are local changes and remote changes an conflict will occur while synci
 If checked AlephNote automatically starts with Windows.
 You can change the "Startup state" to start AlephNote minimized or in the tray area
 
-[CheckForUpdates]
-If checked we search for updates of the core app or the plugins.
-The test is performed once at startup and uses the github API.
-
 [SendAnonStatistics]
 If checked AlephNote does a single ping to my server on startup.
 The following data are send:
@@ -328,10 +324,6 @@ This is not recommended - with this setting you can definitely create invalid fi
 If enabled only a single AlephNote process per repository is allowed.
 Even with this setting you can launch AlephNote from two different locations.
 Its is not recommended to disable this - two processes that try to write to the same local files will probably result in data corruption.
-
-[UpdateToPrerelease]
-Also show updates that are marked as "prerelease".
-Be careful - these versions are normally not tested and can include fatal bugs and "features".
 
 [RawFolderRepoSubfolders]
 Create a sub-folder for every remote.

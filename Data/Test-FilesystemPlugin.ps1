@@ -34,7 +34,7 @@ if (-not (Test-Path -LiteralPath $facade -PathType Leaf)) {
 }
 $compiler = New-Object System.CodeDom.Compiler.CompilerParameters
 $compiler.CompilerOptions = '/nostdlib+'
-foreach ($assembly in @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'System.Xml.Linq.dll')) {
+foreach ($assembly in @('mscorlib.dll', 'System.dll', 'System.Core.dll', 'System.Xml.dll', 'System.Xml.Linq.dll')) {
     [void] $compiler.ReferencedAssemblies.Add((Join-Path $framework $assembly))
 }
 foreach ($assemblyPath in ($references + $facade)) {

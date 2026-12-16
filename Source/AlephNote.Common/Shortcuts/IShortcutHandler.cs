@@ -56,7 +56,6 @@ namespace AlephNote.Common.Shortcuts
 		ICommand FocusDirectoryLevelUpCommand { get; }
 		ICommand CopyAllowLineCommand { get; }
 		ICommand CutAllowLineCommand { get; }
-		ICommand ManuallyCheckForUpdatesCommand { get; }
 		ICommand SettingAlwaysOnTopCommand { get; }
 		ICommand SettingLineNumbersCommand { get; }
 		ICommand SettingsWordWrapCommand { get; }
