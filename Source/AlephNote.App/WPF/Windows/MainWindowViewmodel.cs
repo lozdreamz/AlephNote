@@ -91,7 +91,7 @@ namespace AlephNote.WPF.Windows
 		private bool _menuIsVisible = true;
 		public bool MenuIsVisible { get { return _menuIsVisible; } set { _menuIsVisible = value; OnPropertyChanged(); } }
 
-		public string FullVersion { get { return "AlephNote v" + App.APP_VERSION; } }
+		public string FullVersion { get { return App.DisplayName + " v" + App.AppVersionProperty; } }
 
 		bool IThemeListener.IsTargetAlive => true;
 

@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008" 
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        xmlns:app="clr-namespace:AlephNote"
         xmlns:windows="clr-namespace:AlephNote.WPF.Windows"
         xmlns:conv="clr-namespace:MSHC.WPF.Converter;assembly=WPFUtils"
         xmlns:locconv="clr-namespace:AlephNote.WPF.Converter"
@@ -16,7 +17,7 @@
         xmlns:services="clr-namespace:MSHC.WPF.Services;assembly=WPFUtils"
         xmlns:notesView="clr-namespace:AlephNote.WPF.Controls.NotesView"
         mc:Ignorable="d" 
-        Icon="/Resources/IconMain.png"
+        Icon="/IconMain.ico"
         WindowState="{Binding WindowState}"
         d:DataContext="{d:DesignInstance windows:MainWindowViewmodel}"
         ResizeMode="CanResizeWithGrip"
@@ -29,7 +30,7 @@
         Topmost="{Binding Settings.AlwaysOnTop}"
         Background="{ext:ThemeBinding 'window.background'}"
         FontFamily="{Binding Settings.UIFontFamily, Converter={locconv:FontNameToFontFamily}}"
-        Title="AlephNote" Height="350" Width="525">
+        Title="{x:Static app:App.DisplayName}" Height="350" Width="525">
 
 	<Window.Resources>
 		<conv:MultiBoolToVisibility x:Key="MB2V" />

@@ -24,6 +24,8 @@ namespace AlephNote
 {
 	public partial class App
 	{
+		public const string DisplayName = "AlephNote (lozdreamz)";
+
 		public static readonly Version APP_VERSION = GetInformationalVersion();
 
 		public static string AppVersionProperty { get { return APP_VERSION.Revision == 0 ? APP_VERSION.ToString(3) : (APP_VERSION.ToString(4) + " BETA"); } }
