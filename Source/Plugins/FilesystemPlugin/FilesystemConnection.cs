@@ -100,7 +100,8 @@ namespace AlephNote.Plugins.Filesystem
 			var folderChanged = !isBound || !note.Path.EqualsWithCase(note.RemoteFolder);
 			var destination = folderChanged ? GetDestination(note) : existingPath;
 			var samePath = PathsEqual(existingPath, destination);
-			var sameContent = note.Title == remote.Title && note.Text == remote.Text && note.IsLocked == remote.IsLocked;
+			var sameContent = note.Title == remote.Title && note.Text == remote.Text && note.IsLocked == remote.IsLocked &&
+			                  note.Tags.SequenceEqual(remote.Tags, StringComparer.Ordinal);
 
 			if (samePath && sameContent)
 			{
@@ -245,7 +246,7 @@ namespace AlephNote.Plugins.Filesystem
 		{
 			CheckDirectoryChain(Path.GetDirectoryName(path));
 			var bytes = FilesystemFile.Read(path, out var isLocked, out var revision);
-			FilesystemMarkdown.Read(bytes, path, out var title, out var body);
+			FilesystemMarkdown.Read(bytes, path, out var title, out var body, out var tags);
 			var info = new FileInfo(path);
 			var folder = ANFileSystemUtil.GetDirectoryPath(_root, info.DirectoryName);
 			var note = new FilesystemNote(id, _config);
@@ -254,6 +255,7 @@ namespace AlephNote.Plugins.Filesystem
 			{
 				note.Title = title;
 				note.Text = body;
+				foreach (var tag in tags) note.Tags.Add(tag);
 				note.Path = folder;
 				note.CreationDate = info.CreationTime;
 				note.SetModificationDate(info.LastWriteTime);
@@ -267,7 +269,7 @@ namespace AlephNote.Plugins.Filesystem
 
 		private void Publish(FilesystemNote note, string path, FilesystemNote previous)
 		{
-			var bytes = FilesystemMarkdown.Write(note.Title, note.Text);
+			var bytes = FilesystemMarkdown.Write(note.Title, note.Text, note.Tags);
 			var directory = Path.GetDirectoryName(path);
 			CheckDirectoryChain(directory, true);
 			Directory.CreateDirectory(directory);

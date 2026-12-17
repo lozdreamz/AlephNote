@@ -16,7 +16,7 @@ namespace AlephNote.Plugins.Filesystem
 		public override bool SupportsPinning                   => false;
 		public override bool SupportsLocking                   => true;
 		public override bool SupportsNativeDirectories         => true;
-		public override bool SupportsTags                      => false;
+		public override bool SupportsTags                      => true;
 		public override bool SupportsDownloadMultithreading    => false;
 		public override bool SupportsNewDownloadMultithreading => false;
 		public override bool SupportsUploadMultithreading      => false;

@@ -14,6 +14,7 @@ using AlephNote.Common.Repository;
 using AlephNote.Common.Settings;
 using AlephNote.Common.Shortcuts;
 using AlephNote.Common.Util;
+using AlephNote.Common.Util.Search;
 using AlephNote.PluginInterface;
 using AlephNote.PluginInterface.AppContext;
 using AlephNote.PluginInterface.Objects;
@@ -44,7 +45,15 @@ namespace AlephNote.Checks
 				CheckInterruptedProcess,
 				CheckChangedOrLockedFileCannotBeDeleted,
 				CheckLockAndExternalEditConflict,
-				CheckLocalEditDuringUpload
+				CheckLocalEditDuringUpload,
+				CheckLegacyNoteWithoutTags,
+				CheckTagCreationAndRestore,
+				CheckTagOnlyUploadAndRemoval,
+				CheckExternalTagChanges,
+				CheckTagsSurviveRenameAndMove,
+				CheckTagConflict,
+				CheckTagEditDuringUpload,
+				CheckInvalidTagsKeepFile
 			};
 
 			var failed = 0;
@@ -253,13 +262,8 @@ namespace AlephNote.Checks
 
 		private static void CheckLocalEditDuringUpload(Fixture test)
 		{
-			var cache = NewFolder(test.Folder, "cache");
-			var account = new RemoteStorageAccount(Guid.NewGuid(), test.Context.Plugin, test.Config);
-			NewFolder(cache, account.ID.ToString("B"));
 			var context = test.Context;
-			var repository = new NoteRepository(cache, context, context.Settings, account, context);
-			var thread = new SynchronizationThread(repository, new[] { context }, context.Settings, context);
-			var doSync = typeof(SynchronizationThread).GetMethod("DoSync", BindingFlags.Instance | BindingFlags.NonPublic);
+			var repository = test.OpenRepository();
 			var note = test.NewNote("first revision");
 			repository.Notes.Add(note);
 			repository.SaveNote(note);
@@ -276,7 +280,7 @@ namespace AlephNote.Checks
 
 			try
 			{
-				Invoke(doSync, thread, false);
+				test.Sync(repository);
 			}
 			finally
 			{
@@ -286,9 +290,232 @@ namespace AlephNote.Checks
 			Check(note.Text == "newer revision" && !note.IsRemoteSaved, "Acknowledgement discarded the newer local edit.");
 			Check(File.ReadAllText(path).EndsWith("first revision", StringComparison.Ordinal), "The first upload did not publish its snapshot.");
 
-			Invoke(doSync, thread, false);
+			test.Sync(repository);
 			Check(note.IsRemoteSaved && File.ReadAllText(path).EndsWith("newer revision", StringComparison.Ordinal), "The next sync did not upload the newer edit.");
 			Check(Directory.GetFiles(test.Folder, "*.md").Length == 1, "The edit created another Markdown file.");
+		}
+
+		private static void CheckLegacyNoteWithoutTags(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var id = Guid.NewGuid();
+			var path = Path.Combine(test.Folder, id.ToString("N") + ".md");
+			var document = Document("old body\n---\nwith a delimiter");
+			File.WriteAllText(path, document);
+
+			test.Sync(repository);
+			var note = repository.Notes.Single();
+			Check(note.UniqueName == id.ToString("B") && note.Title == "Test" && note.Text == "old body\n---\nwith a delimiter",
+			      "The old Markdown note did not load correctly.");
+			Check(note.Tags.Count == 0 && File.ReadAllText(path) == document, "Reading old Markdown changed the file or added tags.");
+
+			var cachePath = Directory.GetFiles(Path.Combine(test.Folder, "cache"), "*.xml", SearchOption.AllDirectories)
+				.Single(p => Path.GetFileNameWithoutExtension(p) == note.UniqueName);
+			var xml = XElement.Load(cachePath);
+			xml.Element("data").Element("fsnote").Element("Tags").Remove();
+			xml.Save(cachePath);
+
+			var reopened = test.OpenRepository();
+			LoadNotesFromLocal(reopened);
+			Check(reopened.Notes.Single().Tags.Count == 0, "A cache entry without a Tags element did not load.");
+			test.Sync(reopened);
+			Check(File.ReadAllText(path) == document, "Opening the old cache caused a Markdown rewrite.");
+		}
+
+		private static void CheckTagCreationAndRestore(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			Check(repository.SupportsTags, "The Filesystem repository does not advertise tag support.");
+			var note = repository.CreateNewNote();
+			note.Title = "Test";
+			note.Text = "\nSynthetic body\n---\n";
+			var tags = new[] { "\u043b\u0438\u043d\u0443\u043a\u0441", "yaml: \"quotes\" # [brackets] \\", "null", "line\r\nbreak\tend" };
+			foreach (var tag in tags) note.Tags.Add(tag);
+
+			test.Sync(repository);
+			var path = test.NotePath(note);
+			var document = File.ReadAllText(path);
+			Check(document.StartsWith("---\ntitle: \"Test\"\ntags:\n", StringComparison.Ordinal), "Tags are missing from the YAML front matter.");
+			Check(note.IsRemoteSaved, "The new note was not marked as synchronized.");
+
+			var reopened = test.OpenRepository();
+			LoadNotesFromLocal(reopened);
+			var cached = reopened.Notes.Single();
+			Check(cached.UniqueName == note.UniqueName && cached.IsRemoteSaved && cached.Tags.SequenceEqual(tags),
+			      "The local cache did not retain the tags.");
+
+			var clean = test.OpenRepository("clean-cache");
+			test.Sync(clean);
+			var restored = clean.Notes.Single();
+			Check(restored.UniqueName == note.UniqueName && restored.Title == note.Title && restored.Text == note.Text &&
+			      restored.Tags.SequenceEqual(tags), "Markdown did not restore the full note and tags into a clean cache.");
+			Check(clean.EnumerateAllTags().Contains(tags[0]) && SearchStringParser.Parse(SearchStringParser.GetTagSearch(tags[1])).IsMatch(restored),
+			      "The restored tags did not reach the existing tag index or filter.");
+			Check(File.ReadAllText(path) == document, "Restoring from Markdown rewrote the note.");
+		}
+
+		private static void CheckTagOnlyUploadAndRemoval(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var note = repository.CreateNewNote();
+			note.Title = "Test";
+			note.Text = "unchanged body";
+			test.Sync(repository);
+			var path = test.NotePath(note);
+
+			note.Tags.Add("alpha");
+			note.Tags.Add("beta");
+			Check(!note.IsLocalSaved && !note.IsRemoteSaved, "Changing tags did not mark the note dirty.");
+			test.Sync(repository);
+			Check(note.IsRemoteSaved && test.ReadNote(path).Tags.SequenceEqual(new[] { "alpha", "beta" }),
+			      "A tag-only edit was not uploaded.");
+
+			note.Tags.Move(1, 0);
+			test.Sync(repository);
+			Check(test.ReadNote(path).Tags.SequenceEqual(new[] { "beta", "alpha" }), "The new tag order was not uploaded.");
+
+			note.Tags.Clear();
+			test.Sync(repository);
+			var restored = test.ReadNote(path);
+			Check(note.IsRemoteSaved && restored.Tags.Count == 0 && restored.Title == note.Title && restored.Text == note.Text,
+			      "Removing all tags did not preserve the rest of the note.");
+			Check(File.ReadAllText(path) == Document(note.Text), "An untagged note did not retain the old Markdown format.");
+		}
+
+		private static void CheckExternalTagChanges(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var note = repository.CreateNewNote();
+			note.Title = "Test";
+			note.Text = "unchanged body";
+			note.Tags.Add("before");
+			test.Sync(repository);
+			var path = test.NotePath(note);
+			var document = "---\r\ntags: [externally-added, 'new: #tag']\r\ntitle: Test\r\n---\r\n" + note.Text;
+			File.WriteAllText(path, document);
+
+			test.Sync(repository);
+			Check(note.IsLocalSaved && note.IsRemoteSaved && note.Tags.SequenceEqual(new[] { "externally-added", "new: #tag" }),
+			      "The tag-only disk edit was not applied to the open note.");
+			Check(note.Text == "unchanged body" && File.ReadAllText(path) == document, "Downloading tags changed the body or rewrote Markdown.");
+
+			File.WriteAllText(path, Document(note.Text, "[]"));
+			test.Sync(repository);
+			Check(note.Tags.Count == 0, "An explicit empty YAML list did not clear the local tags.");
+		}
+
+		private static void CheckTagsSurviveRenameAndMove(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var note = repository.CreateNewNote();
+			note.Title = "Test";
+			note.Text = "body";
+			note.Tags.Add("keep");
+			test.Sync(repository);
+			var original = test.NotePath(note);
+
+			note.Title = "Renamed";
+			note.Text = "edited body";
+			test.Sync(repository);
+			var renamed = test.ReadNote(original);
+			Check(renamed.Title == note.Title && renamed.Text == note.Text && renamed.Tags.SequenceEqual(new[] { "keep" }),
+			      "Editing the title or text lost the tags or changed the file name.");
+
+			note.Path = DirectoryPath.Create("folder");
+			test.Sync(repository);
+			var moved = Path.Combine(test.Folder, "folder", Path.GetFileName(original));
+			Check(!File.Exists(original) && test.ReadNote(moved).Tags.SequenceEqual(new[] { "keep" }),
+			      "Moving the note changed its GUID file name or lost its tags.");
+		}
+
+		private static void CheckTagConflict(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var note = repository.CreateNewNote();
+			note.Title = "Test";
+			note.Text = "identical body";
+			note.Tags.Add("base");
+			test.Sync(repository);
+			var path = test.NotePath(note);
+			note.Tags[0] = "local";
+			File.WriteAllText(path, Document(note.Text, "[external]"));
+
+			test.Sync(repository);
+			Check(note.IsRemoteSaved && test.ReadNote(path).Tags.SequenceEqual(new[] { "local" }),
+			      "The chosen local tags were not published.");
+			var reopened = test.OpenRepository();
+			LoadNotesFromLocal(reopened);
+			var conflict = reopened.Notes.Single(n => n.IsConflictNote);
+			Check(conflict.UniqueName != note.UniqueName && conflict.Text == note.Text &&
+			      conflict.Tags.SequenceEqual(new[] { "external" }), "The conflict copy did not preserve the external tags.");
+		}
+
+		private static void CheckTagEditDuringUpload(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var note = repository.CreateNewNote();
+			note.Title = "Test";
+			note.Text = "unchanged body";
+			test.Sync(repository);
+			var path = test.NotePath(note);
+			var previousDocument = File.ReadAllText(path);
+			note.Tags.Add("upload snapshot");
+			var context = test.Context;
+			var editedDuringUpload = false;
+			context.BeforeInvoke = () =>
+			{
+				if (File.ReadAllText(path) == previousDocument) return;
+				context.BeforeInvoke = null;
+				note.Tags[0] = "newer local tag";
+				repository.SaveNote(note);
+				editedDuringUpload = true;
+			};
+
+			try
+			{
+				test.Sync(repository);
+			}
+			finally
+			{
+				context.BeforeInvoke = null;
+			}
+			Check(editedDuringUpload && note.IsLocalSaved && !note.IsRemoteSaved &&
+			      note.Tags.SequenceEqual(new[] { "newer local tag" }), "Acknowledging the upload discarded the newer tag edit.");
+			Check(test.ReadNote(path).Tags.SequenceEqual(new[] { "upload snapshot" }), "The first upload did not publish its tag snapshot.");
+
+			test.Sync(repository);
+			Check(note.IsRemoteSaved && test.ReadNote(path).Tags.SequenceEqual(new[] { "newer local tag" }),
+			      "The next synchronization did not upload the newer tags to the same file.");
+		}
+
+		private static void CheckInvalidTagsKeepFile(Fixture test)
+		{
+			var note = test.CreateSavedNote("original");
+			var path = test.NotePath(note);
+			var dirty = note.Clone();
+			dirty.Tags.Add("local");
+			var headers = new[]
+			{
+				"tags: scalar", "tags: null", "tags: [nested: value]", "tags: [~]",
+				"tags:\n  -", "tags: []\ntags: [duplicate]", "tags: [broken"
+			};
+			foreach (var header in headers)
+			{
+				var document = "---\ntitle: Test\n" + header + "\n---\noriginal";
+				File.WriteAllText(path, document);
+				test.Scan(new List<INote> { note });
+				var downloadError = ExpectIoError(() => test.Connection.NeedsDownload(note));
+				var uploadError = ExpectIoError(() => test.Upload(dirty));
+				Check(downloadError.Message.Contains(path) && uploadError.Message.Contains(path),
+				      "The error should identify the note with malformed tags.");
+				Check(File.ReadAllText(path) == document && !dirty.IsRemoteSaved && dirty.Tags.SequenceEqual(new[] { "local" }),
+				      "Handling malformed tags changed the file or discarded the local edit.");
+			}
+		}
+
+		private static void LoadNotesFromLocal(NoteRepository repository)
+		{
+			Invoke(typeof(NoteRepository).GetMethod("LoadNotesFromLocal", BindingFlags.Instance | BindingFlags.NonPublic), repository);
 		}
 
 		private static MethodInfo RemoveOriginalMethod()
@@ -302,9 +529,9 @@ namespace AlephNote.Checks
 			return Path.Combine(Path.GetTempPath(), "AlephNote.FilesystemChecks-" + runId.ToString("N"));
 		}
 
-		private static string Document(string text)
+		private static string Document(string text, string tags = null)
 		{
-			return "---\ntitle: \"Test\"\n---\n" + text;
+			return "---\ntitle: \"Test\"\n" + (tags == null ? "" : "tags: " + tags + "\n") + "---\n" + text;
 		}
 
 		private static string NewFolder(string parent, string name)
@@ -337,6 +564,7 @@ namespace AlephNote.Checks
 			public readonly string Folder;
 			public readonly FilesystemConfig Config;
 			public readonly FilesystemConnection Connection;
+			private readonly RemoteStorageAccount _account;
 
 			public Fixture(TestContext context, string folder)
 			{
@@ -344,6 +572,30 @@ namespace AlephNote.Checks
 				Folder = folder;
 				Config = new FilesystemConfig { Folder = folder };
 				Connection = new FilesystemConnection(context.GetLogger(), Config);
+				_account = new RemoteStorageAccount(Guid.NewGuid(), context.Plugin, Config);
+			}
+
+			public NoteRepository OpenRepository(string cacheName = "cache")
+			{
+				var cache = NewFolder(Folder, cacheName);
+				NewFolder(cache, _account.ID.ToString("B"));
+				return new NoteRepository(cache, Context, Context.Settings, _account, Context);
+			}
+
+			public void Sync(NoteRepository repository)
+			{
+				var thread = new SynchronizationThread(repository, new[] { Context }, Context.Settings, Context);
+				var doSync = typeof(SynchronizationThread).GetMethod("DoSync", BindingFlags.Instance | BindingFlags.NonPublic);
+				Invoke(doSync, thread, false);
+			}
+
+			public INote ReadNote(string path)
+			{
+				Scan(NoNotes);
+				bool success;
+				var note = Connection.DownloadNote(path, out success);
+				Check(success, "Expected to read the published note at " + path);
+				return note;
 			}
 
 			public INote NewNote(string text)

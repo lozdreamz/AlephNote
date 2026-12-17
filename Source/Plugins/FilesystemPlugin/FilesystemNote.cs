@@ -1,13 +1,13 @@
 ﻿using AlephNote.PluginInterface;
 using AlephNote.PluginInterface.Impl;
 using System;
-using System.Collections.ObjectModel;
 using System.IO;
 using System.Text;
 using System.Xml.Linq;
 using AlephNote.PluginInterface.Util;
 using System.Linq;
 using AlephNote.PluginInterface.Datatypes;
+using MSHC.Lang.Collections;
 
 namespace AlephNote.Plugins.Filesystem
 {
@@ -38,7 +38,7 @@ namespace AlephNote.Plugins.Filesystem
 		public override DateTimeOffset ModificationDate { get { return _modificationDate; } }
 		public void SetModificationDate(DateTimeOffset value) { _modificationDate = value; OnPropertyChanged(); }
 
-		private readonly VoidTagList _tags = new VoidTagList();
+		private readonly SimpleTagList _tags = new SimpleTagList();
 		public override TagList Tags { get { return _tags; } }
 
 		public override bool IsPinned { get { return false; } set { /* no */ } }
@@ -85,6 +85,7 @@ namespace AlephNote.Plugins.Filesystem
 				new XElement("ID", _id.ToString("D")),
 				new XElement("Text", XHelper.ConvertToC80Base64(_text)),
 				new XElement("Title", Convert.ToBase64String(Encoding.UTF8.GetBytes(_title))),
+				new XElement("Tags", _tags.Select(tag => new XElement("Tag", XHelper.ConvertToC80Base64(tag)))),
 				new XElement("PathRemote", _pathRemote),
 				new XElement("RemoteRevision", RemoteRevision),
 				new XElement("RemoteFolder", RemoteFolder.Serialize()),
@@ -109,6 +110,7 @@ namespace AlephNote.Plugins.Filesystem
 				_text = XHelper.GetChildBase64String(input, "Text");
 				_title = Encoding.UTF8.GetString(Convert.FromBase64String(XHelper.GetChildValueString(input, "Title")));
 				_path = DirectoryPath.Deserialize(XHelper.GetChildrenOrEmpty(input, "Path", "PathComponent"));
+				_tags.SynchronizeCollectionSafe(XHelper.GetChildrenOrEmpty(input, "Tags", "Tag").Select(tag => XHelper.ConvertFromC80Base64(tag.Value)));
 				_pathRemote = XHelper.GetChildValueString(input, "PathRemote");
 				RemoteRevision = XHelper.GetChildValue(input, "RemoteRevision", string.Empty);
 				RemoteFolder = DirectoryPath.Deserialize(XHelper.GetChildrenOrEmpty(input, "RemoteFolder", "PathComponent"));
@@ -126,6 +128,7 @@ namespace AlephNote.Plugins.Filesystem
 			{
 				n._text             = _text;
 				n._title            = _title;
+				n._tags.SynchronizeCollectionSafe(_tags);
 				n._path             = _path;
 				n._pathRemote       = _pathRemote;
 				n.RemoteRevision    = RemoteRevision;
@@ -172,6 +175,7 @@ namespace AlephNote.Plugins.Filesystem
 				RemoteRevision    = other.RemoteRevision;
 				RemoteFolder      = other.RemoteFolder;
 				_isLocked         = other.IsLocked;
+				_tags.SynchronizeCollectionSafe(other.Tags);
 			}
 		}
 

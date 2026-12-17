@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using YamlDotNet.Core;
@@ -10,16 +11,23 @@ namespace AlephNote.Plugins.Filesystem
 	{
 		private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
-		public static byte[] Write(string title, string body)
+		public static byte[] Write(string title, string body, ICollection<string> tags)
 		{
-			using (var writer = new StringWriter { NewLine = "\n" })
+			using (var writer = new StringWriter())
 			{
-				var yaml = new Emitter(writer);
+				var yaml = new Emitter(writer, EmitterSettings.Default.WithNewLine("\n").WithIndentedSequences());
 				yaml.Emit(new StreamStart());
 				yaml.Emit(new DocumentStart());
 				yaml.Emit(new MappingStart());
 				yaml.Emit(new Scalar("title"));
-				yaml.Emit(new Scalar(AnchorName.Empty, TagName.Empty, title, ScalarStyle.DoubleQuoted, false, true));
+				yaml.Emit(QuotedScalar(title));
+				if (tags.Count > 0)
+				{
+					yaml.Emit(new Scalar("tags"));
+					yaml.Emit(new SequenceStart(AnchorName.Empty, TagName.Empty, true, SequenceStyle.Block));
+					foreach (var tag in tags) yaml.Emit(QuotedScalar(tag));
+					yaml.Emit(new SequenceEnd());
+				}
 				yaml.Emit(new MappingEnd());
 				yaml.Emit(new DocumentEnd(true));
 				yaml.Emit(new StreamEnd());
@@ -28,7 +36,12 @@ namespace AlephNote.Plugins.Filesystem
 			}
 		}
 
-		public static void Read(byte[] bytes, string path, out string title, out string body)
+		private static Scalar QuotedScalar(string value)
+		{
+			return new Scalar(AnchorName.Empty, TagName.Empty, value, ScalarStyle.DoubleQuoted, false, true);
+		}
+
+		public static void Read(byte[] bytes, string path, out string title, out string body, out IReadOnlyList<string> tags)
 		{
 			try
 			{
@@ -44,7 +57,7 @@ namespace AlephNote.Plugins.Filesystem
 					if (end < 0) end = markdown.Length;
 					if (IsDelimiter(markdown, start, end))
 					{
-						title = ReadTitle(markdown.Substring(headerStart, start - headerStart));
+						ReadHeader(markdown.Substring(headerStart, start - headerStart), out title, out tags);
 						body = end == markdown.Length ? string.Empty : markdown.Substring(end + 1);
 						return;
 					}
@@ -64,25 +77,63 @@ namespace AlephNote.Plugins.Filesystem
 			return text.Substring(start, end - start).TrimEnd(' ', '\t', '\r') == "---";
 		}
 
-		private static string ReadTitle(string header)
+		private static void ReadHeader(string header, out string title, out IReadOnlyList<string> tags)
 		{
+			title = null;
+			tags = null;
+
 			using (var reader = new StringReader(header))
 			{
 				var parser = new Parser(reader);
 				parser.Consume<StreamStart>();
 				parser.Consume<DocumentStart>();
 				parser.Consume<MappingStart>();
-				var key = parser.Consume<Scalar>();
-				var value = parser.Consume<Scalar>();
-				if (key.Value != "title" || !key.Tag.IsEmpty || !value.Tag.IsEmpty ||
-				    (value.Style == ScalarStyle.Plain && value.Value.Length == 0))
-					throw new FormatException("Expected a single title field with a text value.");
 
-				parser.Consume<MappingEnd>();
+				while (!parser.TryConsume<MappingEnd>(out _))
+				{
+					var key = parser.Consume<Scalar>();
+					if (!key.Tag.IsEmpty)
+						throw new FormatException("Expected an untyped front matter field name.");
+
+					switch (key.Value)
+					{
+						case "title" when title == null:
+							var value = parser.Consume<Scalar>();
+							if (!value.Tag.IsEmpty || (value.Style == ScalarStyle.Plain && value.Value.Length == 0))
+								throw new FormatException("Expected a title field with a text value.");
+							title = value.Value;
+							break;
+						case "tags" when tags == null:
+							tags = ReadTags(parser);
+							break;
+						default:
+							throw new FormatException($"Unexpected or duplicate front matter field '{key.Value}'.");
+					}
+				}
+
 				parser.Consume<DocumentEnd>();
 				parser.Consume<StreamEnd>();
-				return value.Value;
+				if (title == null)
+					throw new FormatException("Expected a title field with a text value.");
+				tags = tags ?? Array.Empty<string>();
 			}
+		}
+
+		private static IReadOnlyList<string> ReadTags(IParser parser)
+		{
+			if (!parser.TryConsume<SequenceStart>(out var sequence) || !sequence.Tag.IsEmpty)
+				throw new FormatException("Expected 'tags' to be a YAML list of text values.");
+
+			var tags = new List<string>();
+			while (!parser.TryConsume<SequenceEnd>(out _))
+			{
+				if (!parser.TryConsume<Scalar>(out var tag) || !tag.Tag.IsEmpty ||
+				    (tag.Style == ScalarStyle.Plain &&
+				     (tag.Value.Length == 0 || tag.Value == "~" || string.Equals(tag.Value, "null", StringComparison.OrdinalIgnoreCase))))
+					throw new FormatException("Expected a text value in the 'tags' list.");
+				tags.Add(tag.Value);
+			}
+			return tags;
 		}
 	}
 }
