@@ -1,4 +1,5 @@
 ﻿using System;
+using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -28,11 +29,17 @@ namespace AlephNote.WPF.Windows
 		private void DebugCreateIpsumNotes(int c)
 		{
 			var path = Owner.NotesViewControl.GetNewNotesPath();
+			var uri = new Uri("Resources/LoremIpsum.txt", UriKind.Relative);
+			string[] words;
+			using (var reader = new StreamReader(Application.GetResourceStream(uri).Stream))
+			{
+				words = Regex.Split(reader.ReadToEnd(), @"\r?\n");
+			}
 
 			for (int i = 0; i < c; i++)
 			{
-				string title = CreateLoremIpsum(4 + App.GlobalRandom.Next(5), 16);
-				string text = CreateLoremIpsum((48 + App.GlobalRandom.Next(48)) * (8 + App.GlobalRandom.Next(8)), App.GlobalRandom.Next(8)+8);
+				string title = CreateLoremIpsum(words, 4 + App.GlobalRandom.Next(5), 16);
+				string text = CreateLoremIpsum(words, (48 + App.GlobalRandom.Next(48)) * (8 + App.GlobalRandom.Next(8)), App.GlobalRandom.Next(8)+8);
 
 				var n = Repository.CreateNewNote(path);
 
@@ -40,7 +47,7 @@ namespace AlephNote.WPF.Windows
 				n.Text = text;
 
 				int tc = App.GlobalRandom.Next(5);
-				for (int j = 0; j < tc; j++) n.Tags.Add(CreateLoremIpsum(1,1));
+				for (int j = 0; j < tc; j++) n.Tags.Add(CreateLoremIpsum(words, 1, 1));
 			}
 		}
 
@@ -98,9 +105,8 @@ namespace AlephNote.WPF.Windows
 			}
 		}
 
-		private string CreateLoremIpsum(int len, int linelen)
+		private string CreateLoremIpsum(string[] words, int len, int linelen)
 		{
-			var words = Regex.Split(Properties.Resources.LoremIpsum, @"\r?\n");
 			StringBuilder b = new StringBuilder();
 			for (int i = 0; i < len; i++)
 			{

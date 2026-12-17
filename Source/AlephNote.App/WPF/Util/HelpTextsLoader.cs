@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Windows;
 using AlephNote.Impl;
 
 namespace AlephNote.WPF.Util
@@ -20,7 +22,12 @@ namespace AlephNote.WPF.Util
 
 		private static void LoadFromResources()
 		{
-			var lines = Regex.Split(Properties.Resources.HelpTexts, @"\r?\n");
+			var uri = new Uri("Resources/HelpTexts.txt", UriKind.Relative);
+			string[] lines;
+			using (var reader = new StreamReader(Application.GetResourceStream(uri).Stream))
+			{
+				lines = Regex.Split(reader.ReadToEnd(), @"\r?\n");
+			}
 
 			string curr = null;
 			StringBuilder collector = new StringBuilder();
