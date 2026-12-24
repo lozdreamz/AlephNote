@@ -97,11 +97,8 @@ namespace AlephNote.WPF.Windows
 			}
 			else
 			{
-				var d1 = Tuple.Create(SelectedNote.Text, SelectedNote.Title, SelectedNote.Tags.OrderBy(p=>p).ToList(), SelectedNote.Path);
-				var d2 = Tuple.Create(_noteDiffSelection.Text, _noteDiffSelection.Title, _noteDiffSelection.Tags.OrderBy(p=>p).ToList(), _noteDiffSelection.Path);
+				ConflictWindow.Show(Repository, Owner, SelectedNote.Clone(), _noteDiffSelection.Clone(), uploadConflict: false);
 				_noteDiffSelection = null;
-
-				ConflictWindow.Show(Repository, Owner, SelectedNote.UniqueName, d1, d2);
 			}
 		}
 

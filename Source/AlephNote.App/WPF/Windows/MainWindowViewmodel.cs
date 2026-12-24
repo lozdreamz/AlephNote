@@ -310,7 +310,7 @@ namespace AlephNote.WPF.Windows
 			ShortcutManager.UpdateSnippetCommands(Settings.Snippets.Data);
 		}
 
-		public void OnNoteChanged(NoteChangedEventArgs e) // only local changes
+		public void OnNoteChanged(NoteChangedEventArgs e)
 		{
 			if (Settings.AutoSortTags && e.PropertyName == "Tags")
 			{
@@ -531,12 +531,7 @@ namespace AlephNote.WPF.Windows
 					string[] paths = data.GetData(DataFormats.FileDrop, true) as string[];
 					foreach (var path in paths ?? new string[0])
 					{
-						var filename = Path.GetFileNameWithoutExtension(path) ?? "New note from unknown file";
-						var filecontent = File.ReadAllText(path);
-
-						SelectedNote = Repository.CreateNewNote(notepath);
-						SelectedNote.Title = filename;
-						SelectedNote.Text  = filecontent;
+						SelectedNote = Repository.CreateNoteFromFile(path, notepath);
 					}
 				}
 				else if (data.GetDataPresent(DataFormats.Text, true))
@@ -564,9 +559,9 @@ namespace AlephNote.WPF.Windows
 			Settings.TriggerReadonlyPropertyChanged();
 		}
 
-		public void ShowConflictResolutionDialog(string uuid, string txt0, string ttl0, List<string> tgs0, DirectoryPath ndp0, string txt1, string ttl1, List<string> tgs1, DirectoryPath ndp1)
+		public void ShowConflictResolutionDialog(INote local, INote remote)
 		{
-			ConflictWindow.Show(Repository, Owner, uuid, Tuple.Create(txt0, ttl0, tgs0, ndp0), Tuple.Create(txt1, ttl1, tgs1, ndp1));
+			ConflictWindow.Show(Repository, Owner, local, remote);
 		}
 
 		private void TitleEnter(EventArgs e)

@@ -15,6 +15,7 @@
 			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="Auto"/>
+			<RowDefinition Height="Auto"/>
 			<RowDefinition Height="1*"/>
 			<RowDefinition Height="Auto"/>
 		</Grid.RowDefinitions>
@@ -68,9 +69,12 @@
 			</ItemsControl>
 		</Border>
 
-		<controls:DiffViewer Grid.Column="0" Grid.Row="5" Margin="5" Grid.ColumnSpan="2" TextLeft="{Binding Text1}" TextRight="{Binding Text2}" />
+		<TextBlock Grid.Column="0" Grid.Row="5" Margin="5" Text="{Binding Status1}" />
+		<TextBlock Grid.Column="1" Grid.Row="5" Margin="5" Text="{Binding Status2}" />
 
-		<StackPanel Grid.Column="0" Grid.Row="6">
+		<controls:DiffViewer Grid.Column="0" Grid.Row="6" Margin="5" Grid.ColumnSpan="2" TextLeft="{Binding Text1}" TextRight="{Binding Text2}" />
+
+		<StackPanel Grid.Column="0" Grid.Row="7">
 			<Button Content="Take Left" Margin="5" HorizontalAlignment="Right" MinWidth="250" Click="Button_TakeLeft_Click" FontWeight="Bold" />
 			<Button Content="Take Left and create conflict note" Margin="5" HorizontalAlignment="Right" MinWidth="250" Click="Button_TakeLeftWithConflict_Click" />
 		</StackPanel>

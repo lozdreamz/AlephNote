@@ -11,7 +11,7 @@ using MSHC.Lang.Collections;
 
 namespace AlephNote.Plugins.Filesystem
 {
-	class FilesystemNote : BasicHierarchicalNote, IConcurrentUploadNote
+	class FilesystemNote : BasicHierarchicalNote, IConcurrentUploadNote, IStoredNoteMetadata
 	{
 		private Guid _id;
 		public Guid ID { get { return _id; } set { _id = value; OnPropertyChanged(); } }
@@ -31,17 +31,53 @@ namespace AlephNote.Plugins.Filesystem
 		public DirectoryPath RemoteFolder { get; set; } = DirectoryPath.Root();
 		public long LocalChangeVersion { get; private set; }
 
-		private DateTimeOffset _creationDate = DateTimeOffset.FromUnixTimeMilliseconds(0);
-		public override DateTimeOffset CreationDate { get { return _creationDate; } set { _creationDate = value; OnPropertyChanged(); } }
+		public DateTimeOffset? OriginalCreationDate { get; private set; }
+		public string ExtensionMetadata { get; private set; } = string.Empty;
+
+		public override DateTimeOffset CreationDate
+		{
+			get => OriginalCreationDate ?? DateTimeOffset.MinValue;
+			set => SetOriginalCreationDate(value);
+		}
+
+		public override string CreationDateDisplay => OriginalCreationDate.HasValue ? base.CreationDateDisplay : "Unknown";
+
+		public override string DateTooltip => OriginalCreationDate.HasValue ? base.DateTooltip :
+			$"Modified: {ModificationDate.ToLocalTime():yyyy-MM-dd HH:mm:ss}\nCreated: Unknown" +
+			(IsConflictNote ? "\n(conflict note)" : "");
+
+		private void SetOriginalCreationDate(DateTimeOffset? value)
+		{
+			if (OriginalCreationDate == value) return;
+			OriginalCreationDate = value?.ToUniversalTime();
+			OnExplicitPropertyChanged(nameof(CreationDate));
+			OnExplicitPropertyChanged(nameof(CreationDateDisplay));
+			OnExplicitPropertyChanged(nameof(DateTooltip));
+		}
 
 		private DateTimeOffset _modificationDate = DateTimeOffset.Now;
 		public override DateTimeOffset ModificationDate { get { return _modificationDate; } }
-		public void SetModificationDate(DateTimeOffset value) { _modificationDate = value; OnPropertyChanged(); }
+		public void SetModificationDate(DateTimeOffset value)
+		{
+			_modificationDate = value;
+			OnExplicitPropertyChanged(nameof(ModificationDate));
+			OnExplicitPropertyChanged(nameof(DateTooltip));
+		}
 
 		private readonly SimpleTagList _tags = new SimpleTagList();
 		public override TagList Tags { get { return _tags; } }
 
-		public override bool IsPinned { get { return false; } set { /* no */ } }
+		private bool _isPinned = NoteFormat.DefaultPinned;
+		public override bool IsPinned
+		{
+			get => _isPinned;
+			set
+			{
+				if (_isPinned == value) return;
+				_isPinned = value;
+				OnPropertyChanged();
+			}
+		}
 
 		private bool _isLocked = false;
 		public override bool IsLocked { get { return _isLocked; } set { _isLocked = value; OnPropertyChanged(); } }
@@ -52,14 +88,14 @@ namespace AlephNote.Plugins.Filesystem
 		{
 			_id = uid;
 			_config = cfg;
-			_creationDate = DateTimeOffset.Now;
+			OriginalCreationDate = DateTimeOffset.UtcNow;
 		}
 
 		public string GetPath(FilesystemConfig cfg)
 		{
 			var dat = new[] { cfg.Folder }
 				.Concat(Path.Enumerate().Select(p => CleanFolderName(p)))
-				.Concat(new[] { _id.ToString("N") + ".md" });
+				.Concat(new[] { _id.ToString(NoteFormat.UuidFormat) + NoteFormat.Extension });
 
 			return System.IO.Path.Combine(dat.ToArray());
 		}
@@ -89,7 +125,10 @@ namespace AlephNote.Plugins.Filesystem
 				new XElement("PathRemote", _pathRemote),
 				new XElement("RemoteRevision", RemoteRevision),
 				new XElement("RemoteFolder", RemoteFolder.Serialize()),
-				new XElement("CreationDate", XHelper.ToString(_creationDate)),
+				new XElement("CreationDate", XHelper.ToString(CreationDate)),
+				new XElement("CreationDateKnown", OriginalCreationDate.HasValue),
+				new XElement("IsPinned", _isPinned),
+				new XElement("ExtensionMetadata", XHelper.ConvertToC80Base64(ExtensionMetadata)),
 				new XElement("ModificationDate", XHelper.ToString(_modificationDate)),
 				new XElement("Path", Path.Serialize()),
 				new XElement("IsLocked", IsLocked),
@@ -114,7 +153,11 @@ namespace AlephNote.Plugins.Filesystem
 				_pathRemote = XHelper.GetChildValueString(input, "PathRemote");
 				RemoteRevision = XHelper.GetChildValue(input, "RemoteRevision", string.Empty);
 				RemoteFolder = DirectoryPath.Deserialize(XHelper.GetChildrenOrEmpty(input, "RemoteFolder", "PathComponent"));
-				_creationDate = XHelper.GetChildValueDateTimeOffset(input, "CreationDate");
+				OriginalCreationDate = XHelper.GetChildValue(input, "CreationDateKnown", false)
+					? XHelper.GetChildValueDateTimeOffset(input, "CreationDate").ToUniversalTime()
+					: (DateTimeOffset?)null;
+				_isPinned = XHelper.GetChildValue(input, "IsPinned", NoteFormat.DefaultPinned);
+				ExtensionMetadata = XHelper.ConvertFromC80Base64(XHelper.GetChildValue(input, "ExtensionMetadata", string.Empty));
 				_modificationDate = XHelper.GetChildValueDateTimeOffset(input, "ModificationDate");
 				_isLocked = XHelper.GetChildValue(input, "IsLocked", false);
 			}
@@ -134,7 +177,9 @@ namespace AlephNote.Plugins.Filesystem
 				n.RemoteRevision    = RemoteRevision;
 				n.RemoteFolder      = RemoteFolder;
 				n.LocalChangeVersion = LocalChangeVersion;
-				n._creationDate     = _creationDate;
+				n.OriginalCreationDate = OriginalCreationDate;
+				n.ExtensionMetadata = ExtensionMetadata;
+				n._isPinned         = _isPinned;
 				n._modificationDate = _modificationDate;
 				n._isLocked         = _isLocked;
 				return n;
@@ -147,7 +192,7 @@ namespace AlephNote.Plugins.Filesystem
 
 			using (SuppressDirtyChanges())
 			{
-				_modificationDate = other.ModificationDate;
+				SetModificationDate(other.ModificationDate);
 				ApplyUploadMetadata(other);
 				if (!Path.EqualsWithCase(other.Path)) Path = other.Path;
 			}
@@ -159,6 +204,27 @@ namespace AlephNote.Plugins.Filesystem
 			_pathRemote = other.PathRemote;
 			RemoteRevision = other.RemoteRevision;
 			RemoteFolder = other.RemoteFolder;
+			CopyStorageMetadataFrom(other);
+		}
+
+		public void ApplyMarkdown(FilesystemMarkdown markdown)
+		{
+			using (SuppressDirtyChanges())
+			{
+				Title = markdown.Title;
+				Text = markdown.Body;
+				_tags.SynchronizeCollectionSafe(markdown.Tags);
+				SetOriginalCreationDate(markdown.Created);
+				IsPinned = markdown.Pinned;
+				ExtensionMetadata = markdown.ExtensionMetadata;
+			}
+		}
+
+		public void CopyStorageMetadataFrom(INote source)
+		{
+			var other = (FilesystemNote)source;
+			ExtensionMetadata = other.ExtensionMetadata;
+			SetOriginalCreationDate(other.OriginalCreationDate);
 		}
 
 		public override void ApplyUpdatedData(INote clonenote)
@@ -167,7 +233,7 @@ namespace AlephNote.Plugins.Filesystem
 
 			using (SuppressDirtyChanges())
 			{
-				_modificationDate = other.ModificationDate;
+				SetModificationDate(other.ModificationDate);
 				_text             = other.Text;
 				_title            = other.Title;
 				_path             = other.Path;
@@ -175,6 +241,8 @@ namespace AlephNote.Plugins.Filesystem
 				RemoteRevision    = other.RemoteRevision;
 				RemoteFolder      = other.RemoteFolder;
 				_isLocked         = other.IsLocked;
+				_isPinned         = other.IsPinned;
+				CopyStorageMetadataFrom(other);
 				_tags.SynchronizeCollectionSafe(other.Tags);
 			}
 		}

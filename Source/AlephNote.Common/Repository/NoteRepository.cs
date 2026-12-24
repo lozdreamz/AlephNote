@@ -12,6 +12,7 @@ using AlephNote.Common.Util;
 using AlephNote.PluginInterface;
 using AlephNote.PluginInterface.Objects;
 using AlephNote.PluginInterface.Util;
+using MSHC.Lang.Collections;
 using MSHC.Util.Threads;
 using MSHC.WPF.MVVM;
 
@@ -183,9 +184,72 @@ namespace AlephNote.Common.Repository
 
 		public INote CreateNewNote(DirectoryPath p = null)
 		{
-			p = p ?? DirectoryPath.Root();
 			var note = _account.Plugin.CreateEmptyNote(Connection, _account.Config);
-			note.Path = p;
+			note.Path = p ?? DirectoryPath.Root();
+			return AddNewNote(note);
+		}
+
+		public INote CreateNoteFromFile(string path, DirectoryPath folder)
+		{
+			var note = _account.Plugin.CreateEmptyNote(Connection, _account.Config);
+			if (!(_account.Plugin is INoteFileImporter importer) || !importer.TryImportNoteFile(note, path))
+			{
+				note.Text = File.ReadAllText(path);
+				note.Title = Path.GetFileNameWithoutExtension(path) ?? "New note from unknown file";
+			}
+
+			note.Path = folder ?? DirectoryPath.Root();
+			return AddNewNote(note);
+		}
+
+		public INote CreateConflictNote(INote source, string title)
+		{
+			var note = _account.Plugin.CreateEmptyNote(Connection, _account.Config);
+			note.Path = source.Path;
+			note.Title = title;
+			note.Text = source.Text;
+			note.Tags.SynchronizeCollectionSafe(source.Tags);
+			note.IsPinned = source.IsPinned;
+			if (note is IStoredNoteMetadata metadata) metadata.CopyStorageMetadataFrom(source);
+			note.IsConflictNote = true;
+			return AddNewNote(note);
+		}
+
+		public bool ResolveManualConflict(INote local, INote remote, bool takeLocal, bool keepOther, bool uploadConflict = true)
+		{
+			var note = FindNoteByID(local.UniqueName);
+			if (note == null) return false;
+			var concurrent = uploadConflict ? note as IConcurrentUploadNote : null;
+			if (concurrent != null &&
+			    (note.IsRemoteSaved || concurrent.LocalChangeVersion != ((IConcurrentUploadNote)local).LocalChangeVersion))
+				return false;
+
+			var chosen = takeLocal ? local : remote;
+			if (keepOther)
+			{
+				var other = takeLocal ? remote : local;
+				CreateConflictNote(other, $"{other.Title}_conflict_manual-{DateTime.Now:yyyy-MM-dd_HH:mm:ss}");
+			}
+
+			if (note.Text != chosen.Text) note.Text = chosen.Text;
+			if (note.Title != chosen.Title) note.Title = chosen.Title;
+			note.Tags.SynchronizeCollectionSafe(chosen.Tags);
+			if (!note.Path.EqualsWithCase(chosen.Path)) note.Path = chosen.Path;
+			if (note.IsPinned != chosen.IsPinned) note.IsPinned = chosen.IsPinned;
+			if (concurrent != null)
+			{
+				if (note.IsLocked != chosen.IsLocked) note.IsLocked = chosen.IsLocked;
+				// Accept the examined disk revision only after the user picks a version.
+				concurrent.ApplyUploadMetadata(local);
+			}
+
+			note.SetRemoteDirty("Data updated in manual conflict resolution");
+			SaveNote(note);
+			return true;
+		}
+
+		private INote AddNewNote(INote note)
+		{
 			note.IsUINote=true;
 			Notes.Add(note);
 			note.SetDirty("Set newly created note to dirty");
@@ -437,9 +501,9 @@ namespace AlephNote.Common.Repository
 			Directory.Delete(_pathLocalFolder, true);
 		}
 
-		public void ShowConflictResolutionDialog(string uuid, string txt0, string ttl0, List<string> tgs0, DirectoryPath ndp0, string txt1, string ttl1, List<string> tgs1, DirectoryPath ndp1)
+		public void ShowConflictResolutionDialog(INote local, INote remote)
 		{
-			_listener.ShowConflictResolutionDialog(uuid, txt0, ttl0, tgs0, ndp0, txt1, ttl1, tgs1, ndp1);
+			_listener.ShowConflictResolutionDialog(local, remote);
 		}
 
 		public IEnumerable<string> EnumerateAllTags()

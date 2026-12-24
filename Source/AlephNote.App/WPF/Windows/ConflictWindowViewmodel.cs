@@ -23,6 +23,9 @@ namespace AlephNote.WPF.Windows
 		private List<string> _tags2 = new List<string>();
 		public List<string> Tags2 { get { return _tags2; } set { _tags2 = value; OnPropertyChanged(); } }
 
+		public string Status1 { get; set; }
+		public string Status2 { get; set; }
+
 		private string _path1 = "";
 		public string Path1 { get { return _path1; } set { _path1 = value; OnPropertyChanged(); } }
 		

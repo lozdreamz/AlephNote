@@ -86,6 +86,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPl
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPlugin.ps1
 ```
 
+## P1 — FS-002: единый контракт хранения заметок
+
+**Статус:** Done. Владелец подтвердил ручную проверку в Windows. Пересборка `Debug / Any CPU` в MSBuild Visual Studio 2026 и все 27 автоматических проверок FilesystemPlugin прошли.
+
+Контракт v1, правила совместимости и эталонные файлы находятся в [StorageFormat](StorageFormat/SPECIFICATION.md). Для повторной проверки используй отдельный Filesystem-профиль и синтетический каталог вне синхронизации. Проверь `Pin / Unpin Note` при включённом `Sort pinned notes to the top`, внешнее изменение `pinned`, дату после правки, перемещения и открытия в новом профиле, имя после импорта, теги и выбор версии в окне конфликта.
+
 ## P2 — CLEAN-001: удаление Simplenote
 
 **Статус:** Done. Удалены также Nextcloud и Evernote. При первом запуске доступны только Filesystem и Headless. Профиль с недоступным провайдером отклоняется до открытия репозитория.

@@ -45,4 +45,25 @@
 		</PackageReference>
 	</ItemGroup>
 
+	<PropertyGroup>
+		<NoteFormatDirectory>$(MSBuildThisFileDirectory)..\..\..\StorageFormat</NoteFormatDirectory>
+		<NoteFormatContract>$(NoteFormatDirectory)\note-format.json</NoteFormatContract>
+		<NoteFormatGenerator>$(NoteFormatDirectory)\Generate-NoteFormat.ps1</NoteFormatGenerator>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<UpToDateCheckInput Include="$(NoteFormatContract);$(NoteFormatGenerator)" />
+	</ItemGroup>
+
+	<Target Name="GenerateNoteFormat" BeforeTargets="CoreCompile"
+	        Inputs="$(NoteFormatContract);$(NoteFormatGenerator);$(MSBuildProjectFullPath)"
+	        Outputs="$(IntermediateOutputPath)NoteFormat.g.cs">
+		<Error Condition="!Exists('$(NoteFormatContract)')" Text="Missing note format contract: $(NoteFormatContract)" />
+		<Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(NoteFormatGenerator)&quot; -Contract &quot;$(NoteFormatContract)&quot; -Output &quot;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)NoteFormat.g.cs'))&quot;" />
+		<ItemGroup>
+			<Compile Include="$(IntermediateOutputPath)NoteFormat.g.cs" />
+			<FileWrites Include="$(IntermediateOutputPath)NoteFormat.g.cs" />
+		</ItemGroup>
+	</Target>
+
 </Project>

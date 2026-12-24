@@ -77,7 +77,8 @@ namespace AlephNote.Plugins.Filesystem
 			if (!_paths.TryGetValue(note.ID, out var path)) return true;
 
 			var remote = ReadNote(path, note.ID);
-			return remote.RemoteRevision != note.RemoteRevision || !PathsEqual(path, note.PathRemote);
+			return remote.RemoteRevision != note.RemoteRevision || !PathsEqual(path, note.PathRemote) ||
+			       remote.ModificationDate != note.ModificationDate;
 		}
 
 		public override RemoteUploadResult UploadNoteToRemote(ref INote inote, out INote conflict, out bool keepNoteRemoteDirtyWithConflict, ConflictResolutionStrategy strategy)
@@ -101,7 +102,8 @@ namespace AlephNote.Plugins.Filesystem
 			var destination = folderChanged ? GetDestination(note) : existingPath;
 			var samePath = PathsEqual(existingPath, destination);
 			var sameContent = note.Title == remote.Title && note.Text == remote.Text && note.IsLocked == remote.IsLocked &&
-			                  note.Tags.SequenceEqual(remote.Tags, StringComparer.Ordinal);
+			                  note.IsPinned == remote.IsPinned && note.Tags.SequenceEqual(remote.Tags, StringComparer.Ordinal);
+			// Creation time and extensions belong to the current file. A local edit cannot change them.
 
 			if (samePath && sameContent)
 			{
@@ -109,6 +111,7 @@ namespace AlephNote.Plugins.Filesystem
 				note.PathRemote = remote.PathRemote;
 				note.RemoteRevision = remote.RemoteRevision;
 				note.RemoteFolder = note.Path;
+				note.CopyStorageMetadataFrom(remote);
 				note.SetModificationDate(remote.ModificationDate);
 				return RemoteUploadResult.UpToDate;
 			}
@@ -140,6 +143,7 @@ namespace AlephNote.Plugins.Filesystem
 						conflict = remote;
 						note.PathRemote = remote.PathRemote;
 						note.RemoteRevision = remote.RemoteRevision;
+						keepNoteRemoteDirtyWithConflict = true;
 						return RemoteUploadResult.Conflict;
 
 					default:
@@ -162,10 +166,14 @@ namespace AlephNote.Plugins.Filesystem
 			}
 
 			var remote = ReadNote(path, note.ID);
-			if (remote.RemoteRevision == note.RemoteRevision && PathsEqual(path, note.PathRemote))
+			if (remote.RemoteRevision == note.RemoteRevision && PathsEqual(path, note.PathRemote) &&
+			    remote.ModificationDate == note.ModificationDate)
 				return RemoteDownloadResult.UpToDate;
 
-			if (PathsEqual(path, note.PathRemote)) remote.Path = note.Path;
+			if (PathsEqual(path, note.PathRemote))
+			{
+				using (remote.SuppressDirtyChanges()) remote.Path = note.Path;
+			}
 			remote.RemoteFolder = remote.Path;
 			note.ApplyUpdatedData(remote);
 			return RemoteDownloadResult.Updated;
@@ -246,19 +254,16 @@ namespace AlephNote.Plugins.Filesystem
 		{
 			CheckDirectoryChain(Path.GetDirectoryName(path));
 			var bytes = FilesystemFile.Read(path, out var isLocked, out var revision);
-			FilesystemMarkdown.Read(bytes, path, out var title, out var body, out var tags);
+			var markdown = FilesystemMarkdown.Read(bytes, path);
 			var info = new FileInfo(path);
 			var folder = ANFileSystemUtil.GetDirectoryPath(_root, info.DirectoryName);
 			var note = new FilesystemNote(id, _config);
 
 			using (note.SuppressDirtyChanges())
 			{
-				note.Title = title;
-				note.Text = body;
-				foreach (var tag in tags) note.Tags.Add(tag);
+				note.ApplyMarkdown(markdown);
 				note.Path = folder;
-				note.CreationDate = info.CreationTime;
-				note.SetModificationDate(info.LastWriteTime);
+				note.SetModificationDate(info.LastWriteTimeUtc);
 				note.IsLocked = isLocked;
 				note.PathRemote = path;
 				note.RemoteRevision = revision;
@@ -269,7 +274,7 @@ namespace AlephNote.Plugins.Filesystem
 
 		private void Publish(FilesystemNote note, string path, FilesystemNote previous)
 		{
-			var bytes = FilesystemMarkdown.Write(note.Title, note.Text, note.Tags);
+			var bytes = FilesystemMarkdown.Write(note, previous);
 			var directory = Path.GetDirectoryName(path);
 			CheckDirectoryChain(directory, true);
 			Directory.CreateDirectory(directory);
@@ -279,10 +284,11 @@ namespace AlephNote.Plugins.Filesystem
 			FilesystemFile.Publish(path, bytes, note.IsLocked, previous);
 			_paths[note.ID] = path;
 
+			if (previous != null) note.CopyStorageMetadataFrom(previous);
 			note.PathRemote = path;
 			note.RemoteRevision = FilesystemFile.GetRevision(bytes, note.IsLocked);
 			note.RemoteFolder = note.Path;
-			note.SetModificationDate(File.GetLastWriteTime(path));
+			note.SetModificationDate(File.GetLastWriteTimeUtc(path));
 			if (previous != null && !PathsEqual(path, previous.PathRemote))
 				CleanEmptyFolder(Path.GetDirectoryName(previous.PathRemote));
 		}
@@ -363,12 +369,12 @@ namespace AlephNote.Plugins.Filesystem
 			return string.Equals(first, second, StringComparison.OrdinalIgnoreCase);
 		}
 
-		private static bool TryGetNoteId(string path, out Guid id)
+		internal static bool TryGetNoteId(string path, out Guid id)
 		{
 			var fileName = Path.GetFileNameWithoutExtension(path);
 			id = Guid.Empty;
-			return string.Equals(Path.GetExtension(path), ".md", StringComparison.OrdinalIgnoreCase) &&
-			       fileName.Length == 32 && Guid.TryParseExact(fileName, "N", out id) && id != Guid.Empty;
+			return string.Equals(Path.GetExtension(path), NoteFormat.Extension, StringComparison.OrdinalIgnoreCase) &&
+			       fileName.Length == NoteFormat.UuidLength && Guid.TryParseExact(fileName, NoteFormat.UuidFormat, out id) && id != Guid.Empty;
 		}
 	}
 }

@@ -388,12 +388,7 @@ namespace AlephNote.WPF.Windows
 
 				foreach (var path in Clipboard.GetFileDropList())
 				{
-					var filename = Path.GetFileNameWithoutExtension(path) ?? "New note from unknown file";
-					var filecontent = File.ReadAllText(path);
-
-					SelectedNote = Repository.CreateNewNote(notepath);
-					SelectedNote.Title = filename;
-					SelectedNote.Text = filecontent;
+					SelectedNote = Repository.CreateNoteFromFile(path, notepath);
 				}
 			}
 			else if (Clipboard.ContainsText())
@@ -422,7 +417,7 @@ namespace AlephNote.WPF.Windows
 				DefaultExt = ".txt",
 				Title = "Import new notes from text files",
 				CheckFileExists = true,
-				Filter = "Text Files (*.txt)|*.txt|All Files (*.*)|*.*"
+				Filter = "Text Files (*.txt)|*.txt|Markdown Files (*.md)|*.md|All Files (*.*)|*.*"
 			};
 
 			if (ofd.ShowDialog() != true) return;
@@ -431,12 +426,7 @@ namespace AlephNote.WPF.Windows
 			{
 				foreach (var path in ofd.FileNames)
 				{
-					var filename = Path.GetFileNameWithoutExtension(path) ?? "New note from unknown file";
-					var filecontent = File.ReadAllText(path);
-
-					SelectedNote = Repository.CreateNewNote(notepath);
-					SelectedNote.Title = filename;
-					SelectedNote.Text = filecontent;
+					SelectedNote = Repository.CreateNoteFromFile(path, notepath);
 				}
 			}
 			catch (Exception ex)

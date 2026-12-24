@@ -252,8 +252,7 @@ namespace AlephNote.Common.Repository
 						case RemoteUploadResult.Merged:
 							_dispatcher.Invoke(() =>
 							{
-								realnote.ApplyUpdatedData(clonenote);
-								realnote.TriggerOnChanged(true);
+								ApplyDownloadedData(realnote, clonenote);
 								realnote.SetLocalDirty("Note was uploaded and a merge has happened");
 								realnote.ResetRemoteDirty("Note was successfully uploaded (auto-merge)");
 							});
@@ -337,8 +336,7 @@ namespace AlephNote.Common.Repository
 					_dispatcher.Invoke(() =>
 					{
 						if (localRevision.HasValue && !CanApplySnapshot(realnote, localRevision)) return;
-						realnote.ApplyUpdatedData(clonenote);
-						realnote.TriggerOnChanged(true);
+						ApplyDownloadedData(realnote, clonenote);
 						realnote.SetLocalDirty("Upload conflict was solved by [UseServerVersion]");
 						if (!keepNoteRemoteDirty) realnote.ResetRemoteDirty("Upload conflict was solved by [UseServerVersion]");
 						else                      realnote.SetRemoteDirty("Upload conflict was solved by [UseServerVersion] (but keepNoteRemoteDirty)");
@@ -365,12 +363,7 @@ namespace AlephNote.Common.Repository
 							_log.Warn("Sync", "Resolve conflict: UseClientCreateConflictFile (do not [OnAfterUpload] cause note changed locally)");
 						}
 
-						var conflict = _repo.CreateNewNote(conflictnote.Path);
-						conflict.Title = string.Format("{0}_conflict-{1:yyyy-MM-dd_HH:mm:ss}", conflictnote.Title, DateTime.Now);
-						conflict.Text = conflictnote.Text;
-						conflict.Tags.Synchronize(conflictnote.Tags);
-						conflict.IsConflictNote = true;
-						_repo.SaveNote(conflict);
+						var conflict = _repo.CreateConflictNote(conflictnote, $"{conflictnote.Title}_conflict-{DateTime.Now:yyyy-MM-dd_HH:mm:ss}");
 
 						_log.Warn("Sync", "Resolve conflict: UseClientCreateConflictFile (conflictnote: " + conflict.UniqueName + ")");
 					});
@@ -379,20 +372,14 @@ namespace AlephNote.Common.Repository
 					_dispatcher.Invoke(() =>
 					{
 						if (localRevision.HasValue && !CanApplySnapshot(realnote, localRevision)) return;
-						realnote.ApplyUpdatedData(clonenote);
-						realnote.TriggerOnChanged(true);
+						ApplyDownloadedData(realnote, clonenote);
 						realnote.SetLocalDirty("Upload conflict was solved by [UseServerCreateConflictFile]");
 						if (!keepNoteRemoteDirty) realnote.ResetRemoteDirty("Upload conflict was solved by [UseServerCreateConflictFile]");
 						else                      realnote.SetRemoteDirty("Upload conflict was solved by [UseServerCreateConflictFile] (but keepNoteRemoteDirty)");
 
 						_repo.SaveNote(realnote);
 
-						var conflict = _repo.CreateNewNote(conflictnote.Path);
-						conflict.Title = string.Format("{0}_conflict-{1:yyyy-MM-dd_HH:mm:ss}", conflictnote.Title, DateTime.Now);
-						conflict.Text = conflictnote.Text;
-						conflict.Tags.Synchronize(conflictnote.Tags);
-						conflict.IsConflictNote = true;
-						_repo.SaveNote(conflict);
+						var conflict = _repo.CreateConflictNote(conflictnote, $"{conflictnote.Title}_conflict-{DateTime.Now:yyyy-MM-dd_HH:mm:ss}");
 
 						_log.Warn("Sync", "Resolve conflict: UseServerCreateConflictFile (conflictnote: " + conflict.UniqueName + ")");
 					});
@@ -402,11 +389,12 @@ namespace AlephNote.Common.Repository
 					{
 						if (CanApplySnapshot(realnote, localRevision))
 						{
-							realnote.OnAfterUpload(clonenote);
-							if (!keepNoteRemoteDirty) realnote.ResetRemoteDirty("Upload conflict was solved by [ManualMerge]");
-							else                      realnote.SetRemoteDirty("Upload conflict was solved by [ManualMerge] (but keepNoteRemoteDirty)");
-
-							_repo.SaveNote(realnote);
+							if (!keepNoteRemoteDirty)
+							{
+								realnote.OnAfterUpload(clonenote);
+								realnote.ResetRemoteDirty("Upload conflict was solved by [ManualMerge]");
+								_repo.SaveNote(realnote);
+							}
 						}
 						else
 						{
@@ -426,7 +414,8 @@ namespace AlephNote.Common.Repository
 						var ndp0 = clonenote.Path;
 						var ndp1 = conflictnote.Path;
 
-						if (txt0 != txt1 || ttl0 != ttl1 || !tgs0.CollectionEquals(tgs1) || ndp0 != ndp1)
+						if (keepNoteRemoteDirty || txt0 != txt1 || ttl0 != ttl1 ||
+						    !tgs0.CollectionEquals(tgs1) || ndp0 != ndp1 || clonenote.IsPinned != conflictnote.IsPinned)
 						{
 							_log.Info(
 								"Sync",
@@ -437,7 +426,7 @@ namespace AlephNote.Common.Repository
 
 							_dispatcher.BeginInvoke(() =>
 							{
-								_repo.ShowConflictResolutionDialog(clonenote.UniqueName, txt0, ttl0, tgs0, ndp0, txt1, ttl1, tgs1, ndp1);
+								_repo.ShowConflictResolutionDialog(clonenote, conflictnote);
 							});
 						}
 						else
@@ -494,8 +483,7 @@ namespace AlephNote.Common.Repository
 							{
 								if (CanApplySnapshot(realnote, localRevision))
 								{
-									realnote.ApplyUpdatedData(clonenote);
-									realnote.TriggerOnChanged(true);
+									ApplyDownloadedData(realnote, clonenote);
 									realnote.SetLocalDirty("Note was downloaded from remote (local note was updated)");
 									realnote.ResetRemoteDirty("Note was downloaded from remote (local note was updated)");
 									_repo.SaveNote(realnote);
@@ -526,6 +514,18 @@ namespace AlephNote.Common.Repository
 							throw new ArgumentOutOfRangeException();
 					}
 				});
+		}
+
+		private void ApplyDownloadedData(INote note, INote snapshot)
+		{
+			var pinChanged = note.IsPinned != snapshot.IsPinned;
+			note.ApplyUpdatedData(snapshot);
+			note.TriggerOnChanged(true);
+			if (pinChanged)
+			{
+				var change = new NoteChangedEventArgs(note, nameof(INote.IsPinned));
+				foreach (var listener in _listener) listener.OnNoteChanged(change);
+			}
 		}
 
 		private bool CanApplySnapshot(INote note, long? localRevision)

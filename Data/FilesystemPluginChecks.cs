@@ -6,12 +6,14 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
+using System.Text;
 using System.Threading;
 using System.Xml.Linq;
 using AlephNote.Common.Network;
 using AlephNote.Common.Plugins;
 using AlephNote.Common.Repository;
 using AlephNote.Common.Settings;
+using AlephNote.Common.Settings.Types;
 using AlephNote.Common.Shortcuts;
 using AlephNote.Common.Util;
 using AlephNote.Common.Util.Search;
@@ -36,6 +38,7 @@ namespace AlephNote.Checks
 			var runId = Guid.NewGuid();
 			var root = Directory.CreateDirectory(RunDirectory(runId)).FullName;
 			var context = new TestContext(root);
+			context.FormatFixtures = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(runner), "..", "StorageFormat", "tests"));
 			var cases = new Action<Fixture>[]
 			{
 				CheckLegacyUpdateSettings,
@@ -53,7 +56,18 @@ namespace AlephNote.Checks
 				CheckTagsSurviveRenameAndMove,
 				CheckTagConflict,
 				CheckTagEditDuringUpload,
-				CheckInvalidTagsKeepFile
+				CheckInvalidTagsKeepFile,
+				CheckStorageFormatFixtures,
+				CheckMalformedMetadataKeepsFiles,
+				CheckCreationDateLifecycle,
+				CheckLegacyUnknownCreationDate,
+				CheckPinnedLifecycle,
+				CheckExternalPinChanges,
+				CheckMetadataConflictCopies,
+				CheckManualPinnedConflict,
+				CheckPinEditDuringUpload,
+				CheckVersionedFileImport,
+				CheckNoOpMetadataSync
 			};
 
 			var failed = 0;
@@ -379,7 +393,8 @@ namespace AlephNote.Checks
 			var restored = test.ReadNote(path);
 			Check(note.IsRemoteSaved && restored.Tags.Count == 0 && restored.Title == note.Title && restored.Text == note.Text,
 			      "Removing all tags did not preserve the rest of the note.");
-			Check(File.ReadAllText(path) == Document(note.Text), "An untagged note did not retain the old Markdown format.");
+			Check(!File.ReadAllText(path).Contains("\ntags:") && restored.CreationDate == note.CreationDate,
+			      "Removing tags did not omit the empty list or retain the creation date.");
 		}
 
 		private static void CheckExternalTagChanges(Fixture test)
@@ -513,6 +528,373 @@ namespace AlephNote.Checks
 			}
 		}
 
+		private static void CheckStorageFormatFixtures(Fixture test)
+		{
+			var full = CopyFormatFixture(test, 1);
+			var note = test.ReadNote(full);
+			var created = new DateTimeOffset(2026, 12, 24, 8, 30, 0, TimeSpan.Zero).AddTicks(1234567);
+			var body = "# \u0417\u0430\u0433\u043e\u043b\u043e\u0432\u043e\u043a \u0432 \u0442\u0435\u043b\u0435\n\n---\n" +
+			           "\u041d\u043e\u0432\u0430\u044f \u0441\u0442\u0440\u043e\u043a\u0430 \u043f\u043e\u0441\u043b\u0435 \u0440\u0430\u0437\u0434\u0435\u043b\u0438\u0442\u0435\u043b\u044f.\n";
+			Check(note.Title == "\u0418\u0434\u0435\u0438 \u0434\u043b\u044f \u0421\u0435\u0440\u0432\u0430\u0447\u043a\u0430" &&
+			      note.Text == body && note.CreationDate == created && note.CreationDate.Offset == TimeSpan.Zero &&
+			      note.IsPinned && note.Tags.SequenceEqual(new[] { "server", "\u0438\u0434\u0435\u0438", "null" }),
+			      "The full note did not restore its ordered metadata and body.");
+			var empty = test.ReadNote(CopyFormatFixture(test, 2));
+			Check(empty.Title == "" && empty.Text == "" && empty.Tags.Count == 0 && !empty.IsPinned &&
+			      empty.CreationDate == DateTimeOffset.MinValue, "An empty note or an absent creation date was interpreted incorrectly.");
+			var legacy = test.ReadNote(CopyFormatFixture(test, 3));
+			var tagged = test.ReadNote(CopyFormatFixture(test, 4));
+			Check(legacy.Title == "Legacy" && legacy.Tags.Count == 0 && !legacy.IsPinned && tagged.Tags.SequenceEqual(new[] { "second", "first" }),
+			      "The legacy notes did not retain their data.");
+
+			var unicodeBom = new UTF8Encoding(true, true);
+			var source = File.ReadAllText(full).Replace("\n", "\r\n");
+			File.WriteAllText(full, source, unicodeBom);
+			var original = File.ReadAllBytes(full);
+			note = test.ReadNote(full);
+			Check(File.ReadAllBytes(full).SequenceEqual(original) && note.Text == body.Replace("\n", "\r\n"),
+			      "Reading BOM and CRLF changed the file or its body.");
+			note.Title += "!";
+			test.Upload(note);
+			var rewritten = File.ReadAllBytes(full);
+			var header = File.ReadAllText(full);
+			Check(rewritten[0] == '-' && header.Contains("\ncreated: \"2026-12-24T08:30:00.1234567Z\"\n") &&
+			      header.Contains("\npinned: true\n") && header.EndsWith(note.Text, StringComparison.Ordinal),
+			      "Writing did not use LF front matter, UTF-8 without BOM and the untouched CRLF body.");
+			var restored = test.ReadNote(full);
+			Check(restored.CreationDate == created && restored.IsPinned && restored.Tags.SequenceEqual(note.Tags),
+			      "The rewritten note did not retain the metadata.");
+
+			var extension = CopyFormatFixture(test, 5);
+			var withExtension = test.ReadNote(extension);
+			var metadata = ExtensionMetadata(withExtension);
+			Check(metadata.Contains("enabled: true") && metadata.Contains("literal: \"true\"") &&
+			      metadata.Contains("count: 42") && metadata.Contains("missing: null") && metadata.Contains("nested:"),
+			      "Extension metadata lost scalar types or structure.");
+			withExtension.Title += "!";
+			test.Upload(withExtension);
+			Check(ExtensionMetadata(test.ReadNote(extension)) == metadata, "Writing lost unknown YAML metadata.");
+		}
+
+		private static void CheckMalformedMetadataKeepsFiles(Fixture test)
+		{
+			var note = test.CreateSavedNote("original");
+			var path = test.NotePath(note);
+			var dirty = note.Clone();
+			dirty.IsPinned = true;
+			var invalid = Directory.GetFiles(Path.Combine(test.Context.FormatFixtures, "invalid"), "*.md")
+				.Select(File.ReadAllBytes).ToList();
+			Check(invalid.Count == 9, "The invalid Markdown fixtures are missing.");
+			invalid.Add(new byte[] { 0xFF, 0xFE });
+			invalid.Add(Encoding.UTF8.GetBytes(Document("original").Replace("title: \"Test\"", "title: [test]")));
+			invalid.Add(Encoding.UTF8.GetBytes(Document("original").Replace("title: \"Test\"", "title: Test\ncreated: 2026-02-31T12:00:00Z")));
+			foreach (var bytes in invalid)
+			{
+				File.WriteAllBytes(path, bytes);
+				test.Scan(new List<INote> { note });
+				Check(ExpectIoError(() => test.Connection.NeedsDownload(note)).Message.Contains(path), "Read error did not name the file.");
+				Check(ExpectIoError(() => test.Upload(dirty)).Message.Contains(path), "Upload error did not name the file.");
+				Check(ExpectIoError(() => test.Connection.DeleteNote(note)).Message.Contains(path), "Delete error did not name the file.");
+				Check(File.ReadAllBytes(path).SequenceEqual(bytes) && !dirty.IsRemoteSaved && dirty.IsPinned,
+				      "An operation changed a malformed file or discarded the local edit.");
+			}
+		}
+
+		private static void CheckCreationDateLifecycle(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var now = DateTimeOffset.UtcNow;
+			var note = repository.CreateNewNote();
+			var created = note.CreationDate;
+			Check(created >= now && created <= DateTimeOffset.UtcNow && created.Offset == TimeSpan.Zero,
+			      "A new note did not receive a UTC creation date.");
+			test.Sync(repository);
+			var path = test.NotePath(note);
+			File.SetCreationTimeUtc(path, new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+			note.Title = "Renamed";
+			note.Text = "Edited";
+			note.Tags.Add("keep");
+			note.IsPinned = true;
+			test.Sync(repository);
+			Check(test.ReadNote(path).CreationDate == created, "Editing changed the creation date.");
+
+			note.Path = note.Path.SubDir("moved");
+			test.Sync(repository);
+			var moved = Path.Combine(test.Folder, "moved", Path.GetFileName(path));
+			Check(!File.Exists(path) && test.ReadNote(moved).CreationDate == created, "Moving changed the creation date or UUID.");
+
+			var cached = test.OpenRepository();
+			LoadNotesFromLocal(cached);
+			var fresh = test.OpenRepository("new-profile");
+			test.Sync(fresh);
+			Check(cached.Notes.Single().CreationDate == created && fresh.Notes.Single().CreationDate == created,
+			      "The date was not restored from the cache and from the Markdown file.");
+		}
+
+		private static void CheckLegacyUnknownCreationDate(Fixture test)
+		{
+			var path = CopyFormatFixture(test, 3);
+			var original = File.ReadAllBytes(path);
+			File.SetCreationTimeUtc(path, new DateTime(2001, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+			var repository = test.OpenRepository();
+			test.Sync(repository);
+			var note = repository.Notes.Single();
+			Check(note.CreationDate == DateTimeOffset.MinValue && note.DateTooltip.Contains("Created: Unknown") &&
+			      File.ReadAllBytes(path).SequenceEqual(original), "Opening legacy Markdown invented a date or wrote to disk.");
+
+			var cachePath = Directory.GetFiles(Path.Combine(test.Folder, "cache"), "*.xml", SearchOption.AllDirectories)
+				.Single(p => Path.GetFileNameWithoutExtension(p) == note.UniqueName);
+			var xml = XElement.Load(cachePath);
+			var data = xml.Element("data").Element("fsnote");
+			data.Element("CreationDateKnown").Remove();
+			data.Element("IsPinned").Remove();
+			data.Element("ExtensionMetadata").Remove();
+			data.Element("CreationDate").Value = "2001-01-01T00:00:00.0000000+00:00";
+			xml.Save(cachePath);
+			var reopened = test.OpenRepository();
+			LoadNotesFromLocal(reopened);
+			var cached = reopened.Notes.Single();
+			Check(cached.CreationDate == DateTimeOffset.MinValue && !cached.IsPinned, "Legacy XML defaults were not applied.");
+			test.Sync(reopened);
+			Check(File.ReadAllBytes(path).SequenceEqual(original), "Opening a legacy cache rewrote the note.");
+			cached.Title = "Edited legacy";
+			test.Sync(reopened);
+			Check(!File.ReadAllText(path).Contains("\ncreated:") && test.ReadNote(path).CreationDate == DateTimeOffset.MinValue,
+			      "Updating a legacy note published an invented creation date.");
+		}
+
+		private static void CheckPinnedLifecycle(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			Check(repository.SupportsPinning, "The plugin did not enable the existing pin command.");
+			var note = repository.CreateNewNote();
+			note.Title = "Z";
+			var other = repository.CreateNewNote();
+			other.Title = "A";
+			test.Sync(repository);
+
+			note.IsPinned = true;
+			Check(!note.IsRemoteSaved && note.Clone().IsPinned, "A pin-only change did not mark the note for upload or survive cloning.");
+			var comparer = AppSettings.COMPARER_PIN_NAME_CI_RAW;
+			Check(comparer.Compare(note, other) < 0, "The existing pinned sort did not put the note first.");
+			test.Sync(repository);
+			var path = test.NotePath(note);
+			Check(note.IsRemoteSaved && test.ReadNote(path).IsPinned, "A pin-only change was not published.");
+			var cached = test.OpenRepository();
+			LoadNotesFromLocal(cached);
+			var fresh = test.OpenRepository("new-profile");
+			test.Sync(fresh);
+			Check(cached.Notes.Single(n => n.EqualID(note)).IsPinned && fresh.Notes.Single(n => n.EqualID(note)).IsPinned,
+			      "Pinning did not survive restoring the cache and opening a new profile.");
+
+			var cachedNote = cached.Notes.Single(n => n.EqualID(note));
+			cachedNote.IsPinned = false;
+			test.Sync(cached);
+			Check(cachedNote.IsRemoteSaved && !test.ReadNote(path).IsPinned && !File.ReadAllText(path).Contains("\npinned:"),
+			      "Unpinning did not remove the persisted pin.");
+		}
+
+		private static void CheckExternalPinChanges(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var legacy = CopyFormatFixture(test, 4);
+			var oldDocument = File.ReadAllText(legacy);
+			test.Sync(repository);
+			var note = repository.Notes.Single();
+			var time = File.GetLastWriteTimeUtc(legacy);
+			var external = oldDocument.Replace("title: Legacy with tags\n", "title: Legacy with tags\npinned: true\n");
+			File.WriteAllText(legacy, external);
+			File.SetLastWriteTimeUtc(legacy, time);
+			var notifications = test.Context.PinNotifications;
+			test.Sync(repository);
+			Check(test.Context.PinNotifications == notifications + 1, "The existing UI feedback did not receive the remote pin change.");
+			Check(note.IsPinned && note.IsRemoteSaved && note.CreationDate == DateTimeOffset.MinValue &&
+			      note.Tags.SequenceEqual(new[] { "second", "first" }) && File.ReadAllText(legacy) == external,
+			      "An external pin-only change with unchanged mtime was ignored or rewrote the file.");
+
+			File.WriteAllText(legacy, oldDocument);
+			File.SetLastWriteTimeUtc(legacy, time);
+			test.Sync(repository);
+			Check(!note.IsPinned && note.IsRemoteSaved, "An external unpin did not reach the existing note.");
+		}
+
+		private static void CheckMetadataConflictCopies(Fixture test)
+		{
+			var path = CopyFormatFixture(test, 5);
+			var original = File.ReadAllText(path).Replace("title: Extensions\n", "title: Extensions\ntags: [second, first, second]\n");
+			File.WriteAllText(path, original);
+			var tags = new[] { "second", "first", "second" };
+			var repository = test.OpenRepository();
+			test.Sync(repository);
+			var note = repository.Notes.Single();
+			var created = note.CreationDate;
+			note.IsPinned = true;
+			File.WriteAllText(path, original.Replace("count: 42", "count: 43").Replace("Extension body.", "External body."));
+			test.Sync(repository);
+			var actual = test.ReadNote(path);
+			var firstConflict = repository.Notes.Single(n => n.IsConflictNote);
+			Check(actual.IsPinned && actual.Text == note.Text && actual.CreationDate == created &&
+			      ExtensionMetadata(actual).Contains("count: 43") && !firstConflict.IsPinned &&
+			      firstConflict.Text.Contains("External body.") && firstConflict.CreationDate == created &&
+			      ExtensionMetadata(firstConflict).Contains("count: 43") && firstConflict.Tags.SequenceEqual(tags), "Client conflict resolution lost disk metadata or the remote version.");
+
+			var settings = test.Context.Settings;
+			var strategy = settings.ConflictResolution;
+			settings.ConflictResolution = ConflictResolutionStrategyConfig.UseServerCreateConflictFile;
+			try
+			{
+				note.Text = "local text";
+				var remote = File.ReadAllText(path).Replace("count: 43", "count: 44").Replace("pinned: true\n", "");
+				File.WriteAllText(path, remote);
+				test.Sync(repository);
+				var reopened = test.OpenRepository();
+				LoadNotesFromLocal(reopened);
+				var copy = reopened.Notes.Single(n => n.IsConflictNote && n.Text == "local text");
+				Check(!note.IsPinned && note.CreationDate == created && ExtensionMetadata(note).Contains("count: 44") &&
+				      copy.IsPinned && copy.CreationDate == created && ExtensionMetadata(copy).Contains("count: 43") && copy.Tags.SequenceEqual(tags),
+				      "Server conflict resolution or XML cache lost the metadata of one version.");
+			}
+			finally
+			{
+				settings.ConflictResolution = strategy;
+			}
+		}
+
+		private static void CheckManualPinnedConflict(Fixture test)
+		{
+			var path = CopyFormatFixture(test, 5);
+			var repository = test.OpenRepository();
+			test.Sync(repository);
+			var note = repository.Notes.Single();
+			var external = File.ReadAllText(path).Replace("count: 42", "count: 43");
+			File.WriteAllText(path, external);
+			note.IsPinned = true;
+			var context = test.Context;
+			var strategy = context.Settings.ConflictResolution;
+			INote local = null;
+			INote remote = null;
+			context.Settings.ConflictResolution = ConflictResolutionStrategyConfig.ManualMerge;
+			context.ManualConflict = (left, right) => { local = left; remote = right; };
+			try
+			{
+				test.Sync(repository);
+				Check(local != null && local.IsPinned && !remote.IsPinned && !note.IsRemoteSaved,
+				      "A pin-only manual conflict did not present both choices.");
+				test.Sync(repository);
+				Check(File.ReadAllText(path) == external && !note.IsRemoteSaved, "A pending manual conflict published before a choice.");
+
+				note.Title = "Newer local edit";
+				Check(!repository.ResolveManualConflict(local, remote, false, true), "A stale dialog overwrote a newer edit.");
+				note.Title = remote.Title;
+				test.Sync(repository);
+				Check(repository.ResolveManualConflict(local, remote, false, true), "The current manual conflict could not be resolved.");
+				test.Sync(repository);
+				var copy = repository.Notes.Single(n => n.IsConflictNote);
+				Check(!note.IsPinned && note.IsRemoteSaved && File.ReadAllText(path) == external &&
+				      copy.IsPinned && copy.CreationDate == note.CreationDate && ExtensionMetadata(copy).Contains("count: 42"),
+				      "Manual selection or its conflict copy lost metadata.");
+			}
+			finally
+			{
+				context.ManualConflict = null;
+				context.Settings.ConflictResolution = strategy;
+			}
+		}
+
+		private static void CheckPinEditDuringUpload(Fixture test)
+		{
+			var repository = test.OpenRepository();
+			var note = repository.CreateNewNote();
+			test.Sync(repository);
+			var path = test.NotePath(note);
+			note.IsPinned = true;
+			var context = test.Context;
+			var editedDuringUpload = false;
+			context.BeforeInvoke = () =>
+			{
+				if (!File.ReadAllText(path).Contains("\npinned: true\n")) return;
+				context.BeforeInvoke = null;
+				note.IsPinned = false;
+				repository.SaveNote(note);
+				editedDuringUpload = true;
+			};
+
+			try { test.Sync(repository); }
+			finally { context.BeforeInvoke = null; }
+			Check(editedDuringUpload && !note.IsPinned && note.IsLocalSaved && !note.IsRemoteSaved && test.ReadNote(path).IsPinned,
+			      "Confirming an upload discarded the newer unpin or incorrectly marked it as saved.");
+			test.Sync(repository);
+			Check(note.IsRemoteSaved && !test.ReadNote(path).IsPinned, "The next sync did not upload the newer unpin.");
+		}
+
+		private static void CheckVersionedFileImport(Fixture test)
+		{
+			var sourceFolder = Path.Combine(Path.GetDirectoryName(test.Folder), "import-source");
+			Directory.CreateDirectory(sourceFolder);
+			var source = CopyFormatFixture(test, 1, sourceFolder);
+			var extensionSource = CopyFormatFixture(test, 5, sourceFolder);
+			var legacySource = CopyFormatFixture(test, 3, sourceFolder);
+			var original = File.ReadAllBytes(source);
+			var plain = Path.Combine(sourceFolder, "text.txt");
+			File.WriteAllText(plain, "Plain import.");
+			var repository = test.OpenRepository();
+			var folder = DirectoryPath.Root().SubDir("imports");
+			var note = repository.CreateNoteFromFile(source, folder);
+			var withExtension = repository.CreateNoteFromFile(extensionSource, folder);
+			var legacy = repository.CreateNoteFromFile(legacySource, folder);
+			var plainNote = repository.CreateNoteFromFile(plain, folder);
+			Check(note.Path.EqualsWithCase(folder) && note.IsPinned && note.Tags.First() == "server" && note.CreationDate.Year == 2026 &&
+			      Path.GetFileNameWithoutExtension(source) != Guid.Parse(note.UniqueName).ToString("N") &&
+			      legacy.CreationDate == DateTimeOffset.MinValue && plainNote.CreationDate != DateTimeOffset.MinValue && plainNote.Title == "text",
+			      "Import did not copy the versioned fields under a new ID, or changed ordinary text import.");
+			test.Sync(repository);
+			var published = Path.Combine(test.Folder, "imports", Path.GetFileName(test.NotePath(note)));
+			var extensionPublished = Path.Combine(test.Folder, "imports", Path.GetFileName(test.NotePath(withExtension)));
+			Check(File.ReadAllBytes(source).SequenceEqual(original) && test.ReadNote(published).CreationDate == note.CreationDate &&
+			      ExtensionMetadata(test.ReadNote(extensionPublished)).Contains("count: 42"), "Import modified the source or lost persisted metadata.");
+			var invalid = Path.Combine(sourceFolder, "20000000000000000000000000000003.md");
+			File.Copy(Path.Combine(test.Context.FormatFixtures, "invalid", Path.GetFileName(invalid)), invalid);
+			ExpectIoError(() => repository.CreateNoteFromFile(invalid, folder));
+			Check(repository.Notes.Count == 4, "An invalid import left a partial note in the repository.");
+		}
+
+		private static void CheckNoOpMetadataSync(Fixture test)
+		{
+			var path = CopyFormatFixture(test, 1);
+			var repository = test.OpenRepository();
+			var bytes = File.ReadAllBytes(path);
+			var time = new DateTime(2020, 6, 1, 0, 0, 0, DateTimeKind.Utc);
+			File.SetLastWriteTimeUtc(path, time);
+			using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+			{
+				test.Sync(repository);
+				test.Sync(repository);
+			}
+			var note = repository.Notes.Single();
+			Check(note.ModificationDate.UtcDateTime == time && File.GetLastWriteTimeUtc(path) == time &&
+			      File.ReadAllBytes(path).SequenceEqual(bytes), "Reading and re-synchronizing unchanged metadata performed a file write.");
+
+			var later = time.AddDays(1);
+			File.SetLastWriteTimeUtc(path, later);
+			test.Sync(repository);
+			Check(note.ModificationDate.UtcDateTime == later && File.ReadAllBytes(path).SequenceEqual(bytes),
+			      "The modification date did not follow mtime or the mtime-only change rewrote the file.");
+		}
+
+		private static string CopyFormatFixture(Fixture test, int number, string folder = null)
+		{
+			var name = "1" + number.ToString("D31") + ".md";
+			var path = Path.Combine(folder ?? test.Folder, name);
+			File.Copy(Path.Combine(test.Context.FormatFixtures, "valid", name), path);
+			return path;
+		}
+
+		private static string ExtensionMetadata(INote note)
+		{
+			return XHelper.ConvertFromC80Base64(note.Serialize().Element("ExtensionMetadata").Value);
+		}
+
 		private static void LoadNotesFromLocal(NoteRepository repository)
 		{
 			Invoke(typeof(NoteRepository).GetMethod("LoadNotesFromLocal", BindingFlags.Instance | BindingFlags.NonPublic), repository);
@@ -641,6 +1023,9 @@ namespace AlephNote.Checks
 			public readonly FilesystemPlugin Plugin = new FilesystemPlugin();
 			public readonly AppSettings Settings;
 			public Action BeforeInvoke;
+			public Action<INote, INote> ManualConflict;
+			public string FormatFixtures;
+			public int PinNotifications;
 
 			public TestContext(string root)
 			{
@@ -686,11 +1071,14 @@ namespace AlephNote.Checks
 				throw new AggregateException(errors.Select(error => error.Item2));
 			}
 			public void OnSyncRequest() { }
-			public void OnNoteChanged(NoteChangedEventArgs error) { }
-			public void ShowConflictResolutionDialog(string id, string text1, string title1, List<string> tags1, DirectoryPath path1,
-				string text2, string title2, List<string> tags2, DirectoryPath path2)
+			public void OnNoteChanged(NoteChangedEventArgs change)
 			{
-				throw new InvalidOperationException("The test should not open a dialog.");
+				if (change.PropertyName == "IsPinned") PinNotifications++;
+			}
+			public void ShowConflictResolutionDialog(INote local, INote remote)
+			{
+				if (ManualConflict == null) throw new InvalidOperationException("The test should not open a dialog.");
+				ManualConflict(local, remote);
 			}
 		}
 	}

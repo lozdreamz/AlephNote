@@ -87,6 +87,8 @@ namespace AlephNote.PluginInterface.Impl
 			Tags.OnChanged += TagsChanged;
 		}
 
+		public virtual string CreationDateDisplay => CreationDate.ToLocalTime().ToString("yyyy-MM-dd");
+
 		public virtual string DateTooltip
 		{
 			get
