@@ -80,7 +80,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPl
 - Добавить, удалить и выбрать теги. Проверить автодополнение, сортировку и фильтрацию.
 - Синхронизировать заметки с тегами и без тегов, проверить YAML и GUID-имя. Перезапустить приложение и проверить теги, заголовок и текст. Изменить теги в Markdown и повторить синхронизацию. Проверить создание, редактирование, перемещение и удаление тестовых заметок.
 
-Команда для прогона после сборки `AlephNote.App` в VS 2026 с конфигурацией `Debug / Any CPU` из корня репозитория в Windows.
+Запусти проверку из корня репозитория в Windows после [сборки `Debug / Any CPU`](README.md#development-on-windows).
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPlugin.ps1
@@ -102,7 +102,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPl
 
 ## Завершённые подготовительные этапы
 
-- ENV-001 (Done): VS 2026, форк, Git, WSL/Codex, согласование CRLF/LF, submodules, переход с master на v1.7.16/develop. OpenCode — возможный второй агент; его запуск в проекте пока не подтверждён.
+- ENV-001 (Done): VS 2026, форк, Git, согласование CRLF/LF, submodules, переход с master на v1.7.16/develop. После первоначальной настройки в WSL агенты перенесены в Windows. Текущий порядок сборки и автоматических проверок описан в [README.md](README.md#development-on-windows).
 - ENV-002 (Done): ручной smoke-тест оригинальной сборки: запуск, создание Filesystem-аккаунта, две заметки, sync, закрытие/открытие — работает. Полная сборка подтверждена в BUILD-001.
 - CFG-000 (Resolved by setting): кириллица в имени файла исправлена галочкой Support for international characters in filenames, без изменения исходников.
 
