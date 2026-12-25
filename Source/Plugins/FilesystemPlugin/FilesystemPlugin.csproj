@@ -36,7 +36,7 @@
 			<ExcludeAssets>runtime</ExcludeAssets>
 		</PackageReference>
 
-		<PackageReference Include="YamlDotNet" Version="16.3.0">
+		<PackageReference Include="YamlDotNet" Version="18.1.2">
 			<ExcludeAssets>runtime</ExcludeAssets>
 		</PackageReference>
 
@@ -55,9 +55,7 @@
 		<UpToDateCheckInput Include="$(NoteFormatContract);$(NoteFormatGenerator)" />
 	</ItemGroup>
 
-	<Target Name="GenerateNoteFormat" BeforeTargets="CoreCompile"
-	        Inputs="$(NoteFormatContract);$(NoteFormatGenerator);$(MSBuildProjectFullPath)"
-	        Outputs="$(IntermediateOutputPath)NoteFormat.g.cs">
+	<Target Name="GenerateNoteFormat" BeforeTargets="CoreCompile" Inputs="$(NoteFormatContract);$(NoteFormatGenerator);$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)NoteFormat.g.cs">
 		<Error Condition="!Exists('$(NoteFormatContract)')" Text="Missing note format contract: $(NoteFormatContract)" />
 		<Exec Command="powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;$(NoteFormatGenerator)&quot; -Contract &quot;$(NoteFormatContract)&quot; -Output &quot;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)NoteFormat.g.cs'))&quot;" />
 		<ItemGroup>
