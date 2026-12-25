@@ -19,6 +19,7 @@
 
 ### Build
 
+- Коммит `e44a165` (`Update NuGet dependencies`) отдельно обновляет версии NuGet-пакетов в AlephNote.App, AlephNote.Common и FilesystemPlugin. Изменения отправлены в `origin/develop`.
 - CLEAN-003: `AlephNote.Eto` исключён из `Source/AlephNote.sln`, исходники проекта удалены. Владелец подтвердил сборку решения в VS 2026 без ошибок.
 - Закрыт BUILD-001. Правило MSBuild ограничивает сборку Sodium.Core целевой платформой `netstandard2.0`. Полная пересборка в VS 2026 с выгруженным `AlephNote.Eto` прошла без ошибок (`13 succeeded, 0 failed`). Владелец подтвердил успешный smoke-тест Filesystem на Windows.
 

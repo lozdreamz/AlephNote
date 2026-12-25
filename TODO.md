@@ -90,6 +90,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Data\Test-FilesystemPl
 
 **Статус:** Done. Владелец подтвердил ручную проверку в Windows. Пересборка `Debug / Any CPU` в MSBuild Visual Studio 2026 и все 27 автоматических проверок FilesystemPlugin прошли.
 
+FS-002 реализован коммитом `55a8684` (`Add Markdown v1 metadata and import support`). Обновления NuGet-зависимостей внесены отдельно коммитом `e44a165` (`Update NuGet dependencies`). Оба коммита находятся в `origin/develop`.
+
 Контракт v1, правила совместимости и эталонные файлы находятся в [StorageFormat](StorageFormat/SPECIFICATION.md). Для повторной проверки используй отдельный Filesystem-профиль и синтетический каталог вне синхронизации. Проверь `Pin / Unpin Note` при включённом `Sort pinned notes to the top`, внешнее изменение `pinned`, дату после правки, перемещения и открытия в новом профиле, имя после импорта, теги и выбор версии в окне конфликта.
 
 ## P2 — CLEAN-001: удаление Simplenote
